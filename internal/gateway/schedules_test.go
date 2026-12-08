@@ -116,3 +116,19 @@ channel_id = "1"
 		t.Errorf("retired heartbeat must not produce schedules: %+v", cfg.Schedules)
 	}
 }
+
+// TestFireStampsJobTimezone: the fire timestamp is what the gateway presents to
+// the model as "now", so it must be in the job's timezone, not the host's.
+func TestFireStampsJobTimezone(t *testing.T) {
+	bus := NewMessageBus(1)
+	s := NewScheduler(nil, bus, newTestLogger())
+	s.fire(ScheduleConfig{Name: "nightly", Cron: "45 23 * * *", Timezone: "America/New_York", Prompt: "p"})
+
+	msg, ok := drainOne(bus, time.Second)
+	if !ok {
+		t.Fatal("fire did not enqueue a message")
+	}
+	if got := msg.Timestamp.Location().String(); got != "America/New_York" {
+		t.Errorf("Timestamp location = %q, want America/New_York", got)
+	}
+}

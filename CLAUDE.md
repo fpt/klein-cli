@@ -383,7 +383,9 @@ go run ./klein claw
 - **SessionManager** — Per-channel/peer session isolation; calls Connect RPC `StartSession` to create agent sessions on demand
 - **MemoryManager** — Reads `<base_dir>/memory/MEMORY.md` (long-term) and `daily/YYYY-MM-DD.md` (daily notes); injects `[MEMORY CONTEXT]...[END MEMORY CONTEXT]` block into user prompts
 - **Scheduler** — Multi-job cron scheduler (`schedules.go`): each job fires on a 5-field cron expression in a required timezone, pushes a synthetic `InboundMessage` with a `[SCHEDULED RUN]` preamble, and appends its output to the daily run log (`<base_dir>/memory/runs/YYYY-MM-DD.md`). Live-reloads agent-created jobs from `<base_dir>/schedules.json`. (The legacy interval `heartbeat` is retired.)
+- **Clock** — The model has no clock: every gateway prompt starts with a `[CURRENT TIME]` line, and scheduled runs are stamped (and their run log dated) at fire time in the job's own timezone, with the preamble pinning what "today" means. Without it the model inferred today from the newest daily note and drifted behind after every missed night.
 - **Base dir** — All gateway state (sessions, memory, schedule store) derives from the shared `base_dir` (top-level in settings.toml, default `~/.klein`), so the CLI's serve-mode tools and the gateway agree on paths; `ParseClawConfig(settings.Claw, baseDir)` fills the derived path fields.
+- **Shutdown** — The first SIGINT/SIGTERM starts graceful shutdown and stops intercepting signals, so a second Ctrl-C kills the process; a shutdown still running after 15s dumps all goroutines to stderr and exits 1 (`klein/shutdown.go`). Ctrl-\\ (SIGQUIT) dumps goroutines at any time.
 - **Gateway orchestrator** — Wires bus, sessions, memory, scheduler, and adapters; `Run(ctx)` starts everything as goroutines and processes `bus.Inbound` messages
 
 **Discord Adapter (`internal/gateway/discord.go`):**

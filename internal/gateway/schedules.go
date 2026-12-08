@@ -239,13 +239,19 @@ func nextCronFire(now time.Time, expr, tzName string) (time.Time, error) {
 
 func (s *Scheduler) fire(cfg ScheduleConfig) {
 	s.logger.Info("Firing schedule", "schedule", cfg.Name, "silent", cfg.Silent)
+	// Stamp the fire time in the job's own timezone: the gateway tells the
+	// model this is "now", and the job's notion of "today" is its timezone's.
+	now := time.Now()
+	if loc, err := time.LoadLocation(cfg.Timezone); err == nil && cfg.Timezone != "" {
+		now = now.In(loc)
+	}
 	s.bus.Inbound <- InboundMessage{
 		ChannelType: cfg.ChannelType,
 		ChannelID:   cfg.ChannelID,
 		PeerID:      "scheduler:" + cfg.Name,
 		PeerName:    fmt.Sprintf("scheduler[%s]", cfg.Name),
 		Text:        cfg.Prompt,
-		Timestamp:   time.Now(),
+		Timestamp:   now,
 		Silent:      cfg.Silent,
 		Skill:       cfg.Skill,
 	}

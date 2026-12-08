@@ -563,7 +563,11 @@ klein-cli/
 - `gpt-6.1-sol` (no `none` effort; mapped to `low`)
 
 **Google Gemini Models:** (thinking depth via `thinkingLevel`, from `--effort`)
-- `gemini-4-argon` (alias `argon`) - **Default**; 32K output; tool calls require thought signatures, which klein echoes back
+- `gemini-4-carbon` (alias `carbon`) - **Default**; most capable reasoning; 64K output; thinking low/medium/high
+- `gemini-4-neon` (alias `neon`) - Fast frontier; 64K output; adds `xhigh` thinking
+- `gemini-4-hydrogen` (alias `hydrogen`) - Fast, dependable execution; 64K output; adds `xhigh` thinking
+- `gemini-4-argon` (alias `argon`) - Deprecated (Google routes it to carbon from 2026-12-15); 32K output
+- All: tool calls require thought signatures, which klein echoes back. klein pins API version `v1beta` (override with `GOOGLE_GENAI_API_VERSION`)
 
 ### Development Tasks
 

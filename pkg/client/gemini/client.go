@@ -38,6 +38,17 @@ type GeminiClient struct {
 	cacheOpts domain.ModelSideCacheOptions
 }
 
+// apiVersion is the Gemini API version to call. genai v1.78 moved the SDK
+// default from v1beta to v1; klein stays on v1beta, where Google documents
+// the Gemini 4 models and thought-signature features. GOOGLE_GENAI_API_VERSION
+// still overrides it (an in-code APIVersion would otherwise take precedence).
+func apiVersion() string {
+	if os.Getenv("GOOGLE_GENAI_API_VERSION") != "" {
+		return "" // let the SDK read the env var
+	}
+	return "v1beta"
+}
+
 // NewGeminiClient creates a new Gemini client with the specified model
 func NewGeminiClient(model string) (*GeminiClient, error) {
 	return NewGeminiClientWithTokens(model, 0, "") // 0 = use default
@@ -52,8 +63,9 @@ func NewGeminiClientWithTokens(model string, maxTokens int, effort string) (*Gem
 
 	ctx := context.Background()
 	client, err := genai.NewClient(ctx, &genai.ClientConfig{
-		APIKey:  apiKey,
-		Backend: genai.BackendGeminiAPI,
+		APIKey:      apiKey,
+		Backend:     genai.BackendGeminiAPI,
+		HTTPOptions: genai.HTTPOptions{APIVersion: apiVersion()},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Gemini client: %w", err)
@@ -216,7 +228,7 @@ func (c *GeminiClient) Chat(ctx context.Context, messages []message.Message, ena
 // level from effort, and whether thought summaries are returned. nil when
 // there is nothing to set.
 func (c *GeminiCore) thinkingConfig(includeThoughts bool) *genai.ThinkingConfig {
-	level := thinkingLevelFor(c.effort)
+	level := thinkingLevelFor(c.model, c.effort)
 	if !includeThoughts && level == "" {
 		return nil
 	}

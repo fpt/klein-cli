@@ -216,7 +216,7 @@ when a release is published; if an asset is missing the action falls back to
 
 - **Anthropic**: `claude-sonnet-5-5` (default), `claude-opus-5-5`, `claude-fable-5-1`, `claude-haiku-5-5`
 - **OpenAI**: `gpt-6-luna` (default), `gpt-6-sol`, `gpt-6-astra`, `gpt-6.1-sol`
-- **Google Gemini**: `gemini-4-argon` (default)
+- **Google Gemini**: `gemini-4-carbon` (default), `gemini-4-neon`, `gemini-4-hydrogen`; `gemini-4-argon` is deprecated
 
 `--effort none|minimal|low|medium|high|xhigh|max` works on every backend; each
 client maps it to the nearest level its model accepts (OpenAI reasoning effort,

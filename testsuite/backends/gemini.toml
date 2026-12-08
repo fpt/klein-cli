@@ -2,4 +2,4 @@ name = "gemini"
 
 [llm]
 backend = "gemini"
-model = "gemini-4-argon"
+model = "gemini-4-carbon"

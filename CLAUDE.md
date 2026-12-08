@@ -66,7 +66,7 @@ go run klein/main.go "Run go build on this project"
 # Multi-backend support
 go run klein/main.go -b anthropic "Analyze this codebase"
 go run klein/main.go -b openai -m gpt-6-luna "Create a REST API"
-go run klein/main.go -b gemini -m gemini-4-argon "Optimize this code"
+go run klein/main.go -b gemini -m gemini-4-carbon "Optimize this code"
 go run klein/main.go -b anthropic "Write unit tests"
 
 # Custom skills can be placed in .claude/skills/ (project) or ~/.claude/skills/ (personal)
@@ -958,7 +958,11 @@ one anywhere else in klein is not.
 - `gpt-6.1-sol` (no `none` effort; mapped to `low`)
 
 **Google Gemini Models:** (thinking depth via `thinkingLevel`, from `--effort`)
-- `gemini-4-argon` (alias `argon`) - **Default**; 32K output; tool calls require thought signatures, which klein echoes back
+- `gemini-4-carbon` (alias `carbon`) - **Default**; most capable reasoning; 64K output; thinking low/medium/high
+- `gemini-4-neon` (alias `neon`) - Fast frontier; 64K output; adds `xhigh` thinking
+- `gemini-4-hydrogen` (alias `hydrogen`) - Fast, dependable execution; 64K output; adds `xhigh` thinking
+- `gemini-4-argon` (alias `argon`) - Deprecated (Google routes it to carbon from 2026-12-15); 32K output
+- All: tool calls require thought signatures, which klein echoes back. klein pins API version `v1beta` (override with `GOOGLE_GENAI_API_VERSION`)
 
 `--effort` (`none|minimal|low|medium|high|xhigh|max`) applies to every direct
 backend; each client clamps it to what the model accepts. Older model

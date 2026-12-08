@@ -9,15 +9,23 @@ import (
 	"github.com/fpt/klein-cli/pkg/message"
 )
 
-const toolRead = "Read"
+const (
+	toolRead     = "Read"
+	modelUnknown = "gemini-9-unknown"
+	effortMax    = "max"
+)
 
 func TestGetGeminiModel(t *testing.T) {
 	t.Parallel()
 	tests := map[string]string{
-		"":                 modelGemini4Argon,
-		"argon":            modelGemini4Argon,
-		"gemini-4-argon":   modelGemini4Argon,
-		"gemini-9-unknown": "gemini-9-unknown", // passed through, never swapped
+		"":                  modelGemini4Carbon,
+		"carbon":            modelGemini4Carbon,
+		"argon":             modelGemini4Argon,
+		"neon":              modelGemini4Neon,
+		"hydrogen":          modelGemini4Hydrogen,
+		"gemini-4-argon":    modelGemini4Argon,
+		"gemini-4-hydrogen": modelGemini4Hydrogen,
+		modelUnknown:        modelUnknown, // passed through, never swapped
 	}
 	for in, want := range tests {
 		if got := getGeminiModel(in); got != want {
@@ -26,14 +34,47 @@ func TestGetGeminiModel(t *testing.T) {
 	}
 }
 
-func TestArgonCapabilities(t *testing.T) {
+func TestGemini4Capabilities(t *testing.T) {
 	t.Parallel()
-	c := &GeminiClient{GeminiCore: &GeminiCore{model: modelGemini4Argon}}
-	if !c.IsToolCapable() {
-		t.Error("gemini-4-argon should be tool capable")
+	tests := map[string]int{
+		modelGemini4Carbon:   65536,
+		modelGemini4Neon:     65536,
+		modelGemini4Hydrogen: 65536,
+		modelGemini4Argon:    32768,
+		modelUnknown:         32768,
 	}
-	if got := getModelCapabilities(modelGemini4Argon).MaxTokens; got != 32768 {
-		t.Errorf("argon MaxTokens = %d, want 32768", got)
+	for model, want := range tests {
+		c := &GeminiClient{GeminiCore: &GeminiCore{model: model}}
+		if !c.IsToolCapable() {
+			t.Errorf("%s should be tool capable", model)
+		}
+		if got := getModelCapabilities(model).MaxTokens; got != want {
+			t.Errorf("%s MaxTokens = %d, want %d", model, got, want)
+		}
+	}
+}
+
+func TestThinkingLevelFor(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		model, effort string
+		want          genai.ThinkingLevel
+	}{
+		{modelGemini4Carbon, "", ""},
+		{modelGemini4Carbon, "none", genai.ThinkingLevelLow},
+		{modelGemini4Carbon, "minimal", genai.ThinkingLevelLow},
+		{modelGemini4Carbon, "medium", genai.ThinkingLevelMedium},
+		{modelGemini4Carbon, "high", genai.ThinkingLevelHigh},
+		{modelGemini4Carbon, "xhigh", genai.ThinkingLevelHigh}, // no XHIGH on carbon
+		{modelGemini4Argon, effortMax, genai.ThinkingLevelHigh},
+		{modelGemini4Neon, "high", genai.ThinkingLevelHigh},
+		{modelGemini4Neon, "xhigh", genai.ThinkingLevelXhigh},
+		{modelGemini4Hydrogen, effortMax, genai.ThinkingLevelXhigh},
+	}
+	for _, tt := range tests {
+		if got := thinkingLevelFor(tt.model, tt.effort); got != tt.want {
+			t.Errorf("thinkingLevelFor(%q, %q) = %q, want %q", tt.model, tt.effort, got, tt.want)
+		}
 	}
 }
 
@@ -107,7 +148,7 @@ func TestThinkingConfig(t *testing.T) {
 		"none":    genai.ThinkingLevelLow,
 		"minimal": genai.ThinkingLevelLow,
 		"medium":  genai.ThinkingLevelMedium,
-		"max":     genai.ThinkingLevelHigh,
+		effortMax: genai.ThinkingLevelHigh,
 	}
 	for effort, want := range cases {
 		cfg := (&GeminiCore{effort: effort}).thinkingConfig(true)

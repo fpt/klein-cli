@@ -76,14 +76,6 @@ func getSlashCommands() []SlashCommand {
 			},
 		},
 		{
-			Name:        cmdMemory,
-			Description: "Inspect/curate long-term memory (list, show <id>, search <q>, forget <id>)",
-			Handler: func(a *Agent) bool {
-				handleMemoryCommand(a, "")
-				return false
-			},
-		},
-		{
 			Name:        cmdMCP,
 			Description: "Manage MCP servers (list, login <server> [--paste])",
 			Handler: func(a *Agent) bool {
@@ -125,15 +117,7 @@ func handleSlashCommand(input string, a *Agent) bool {
 
 	commandName := strings.TrimPrefix(parts[0], "/")
 
-	// /memory takes subcommands/args, which the generic argument-less dispatch
-	// below would drop — handle it here with the full argument string.
-	if commandName == cmdMemory {
-		_, args := SplitSlashCommand(input)
-		handleMemoryCommand(a, args)
-		return false
-	}
-
-	// Same reason as /memory: this one takes subcommands and flags, which the
+	// This one takes subcommands and flags, which the
 	// argument-less dispatch below would drop.
 	if commandName == cmdMCP {
 		_, args := SplitSlashCommand(input)

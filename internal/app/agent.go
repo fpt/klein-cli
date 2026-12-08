@@ -23,7 +23,6 @@ import (
 	"github.com/fpt/klein-cli/internal/repository"
 	"github.com/fpt/klein-cli/internal/skill"
 	"github.com/fpt/klein-cli/internal/tool"
-	"github.com/fpt/klein-cli/internal/tool/memorydb"
 	"github.com/fpt/klein-cli/pkg/agent/domain"
 	"github.com/fpt/klein-cli/pkg/agent/events"
 	"github.com/fpt/klein-cli/pkg/agent/react"
@@ -76,7 +75,6 @@ type Agent struct {
 	recentlyReadFiles    []string            // up to 5 most recently read unique file paths
 	memoryDir            string              // $HOME/.klein/projects/<hash>/memory/ (interactive mode only)
 	toolResultsDir       string              // $HOME/.klein/projects/<hash>/tool_results/ (interactive mode only)
-	memoryManager        *memorydb.Manager   // sqlite long-term memory, when wired in (serve/claw); nil otherwise
 
 	// codexBackend, when set (llm.backend == "codex"), routes Invoke to a codex
 	// app-server thread instead of the ReAct loop. codexThreadID caches this
@@ -835,7 +833,6 @@ func NewAgentWithOptions(ctx context.Context, opts AgentOptions) (*Agent, func()
 		agentRuns:          newAgentRunRegistry(),
 		memoryDir:          memoryDir,
 		toolResultsDir:     toolResultsDir,
-		memoryManager:      findMemoryManager(opts.MCPToolManagers),
 		skipContext:        opts.SkipContext,
 	}
 
@@ -845,21 +842,6 @@ func NewAgentWithOptions(ctx context.Context, opts AgentOptions) (*Agent, func()
 	}
 
 	return a, cleanup, nil
-}
-
-// MemoryManager returns the sqlite long-term memory manager, or nil when it is
-// not wired into this session (e.g. the plain CLI, which has no memorydb).
-func (a *Agent) MemoryManager() *memorydb.Manager { return a.memoryManager }
-
-// findMemoryManager returns the first *memorydb.Manager among the MCP tool
-// managers, or nil.
-func findMemoryManager(managers map[string]domain.ToolManager) *memorydb.Manager {
-	for _, m := range managers {
-		if kb, ok := m.(*memorydb.Manager); ok {
-			return kb
-		}
-	}
-	return nil
 }
 
 // wireToolsAndBackend performs the two-phase init that needs the constructed

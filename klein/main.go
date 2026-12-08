@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/fpt/klein-cli/internal/agentbackend"
@@ -19,7 +18,6 @@ import (
 	pluginpkg "github.com/fpt/klein-cli/internal/plugin"
 	"github.com/fpt/klein-cli/internal/skill"
 	"github.com/fpt/klein-cli/internal/tool"
-	"github.com/fpt/klein-cli/internal/tool/memorydb"
 	"github.com/fpt/klein-cli/pkg/agent/domain"
 	"github.com/fpt/klein-cli/pkg/agentserver"
 	client "github.com/fpt/klein-cli/pkg/client"
@@ -356,18 +354,6 @@ func main() {
 		mcpToolManagers["schedule"] = tool.NewScheduleToolManager(schedFile)
 		logger.Info("Schedule tools enabled", "file", schedFile)
 
-		// Register the versioned long-term memory (Remember/Recall/Reinforce),
-		// backed by sqlite under the shared memory dir. Degrade gracefully if it
-		// can't be opened, matching MCP tool behavior.
-		kbPath := filepath.Join(memDir, "memory.sqlite")
-		if kb, kbErr := memorydb.NewManager(kbPath); kbErr != nil {
-			logger.Warn("Long-term memory (memorydb) disabled", "error", kbErr)
-		} else {
-			mcpToolManagers["memorydb"] = kb
-			defer kb.Close()
-			logger.Info("Long-term memory tools enabled", "file", kbPath)
-		}
-
 		// Session persistence defaults to <base_dir>/sessions.
 		sessDir := *sessionsDir
 		if sessDir == "" {
@@ -419,22 +405,6 @@ func main() {
 			ApprovalPolicy: agentserver.ApprovalOnRequest,
 			Approver:       approver,
 			ProxiedTools:   proxiedTools,
-		}
-	}
-
-	// Long-term memory (Remember/Recall/Reinforce tools + the /memory REPL
-	// command) for the interactive REPL, backed by the shared sqlite store at
-	// <base_dir>/memory/memory.sqlite. WAL + busy_timeout make concurrent klein
-	// REPLs safe (concurrent readers, a serialized writer that waits rather than
-	// errors). One-shot/file mode stays ephemeral. Degrade gracefully on failure.
-	if isInteractiveMode {
-		kbPath := settings.MemoryDBFile()
-		if kb, kbErr := memorydb.NewManager(kbPath); kbErr != nil {
-			logger.Warn("Long-term memory (memorydb) disabled", "error", kbErr)
-		} else {
-			mcpToolManagers["memorydb"] = kb
-			defer kb.Close()
-			logger.Info("Long-term memory tools enabled", "file", kbPath)
 		}
 	}
 

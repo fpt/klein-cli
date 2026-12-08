@@ -39,9 +39,10 @@ type GeminiClient struct {
 }
 
 // apiVersion is the Gemini API version to call. genai v1.78 moved the SDK
-// default from v1beta to v1; klein stays on v1beta, where Google documents
-// the Gemini 4 models and thought-signature features. GOOGLE_GENAI_API_VERSION
-// still overrides it (an in-code APIVersion would otherwise take precedence).
+// default from v1beta to v1. Gemini 4 works on v1 too, but klein keeps v1beta
+// as the conservative choice: it is what klein ran on before the upgrade and
+// where Google's Gemini 4 examples point. GOOGLE_GENAI_API_VERSION still
+// overrides it (an in-code APIVersion would otherwise take precedence).
 func apiVersion() string {
 	if os.Getenv("GOOGLE_GENAI_API_VERSION") != "" {
 		return "" // let the SDK read the env var

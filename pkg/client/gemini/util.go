@@ -13,7 +13,8 @@ import (
 //   - gemini-4-carbon   — most capable reasoning model (default)
 //   - gemini-4-neon     — frontier-level, fast end-to-end task completion
 //   - gemini-4-hydrogen — frontier-level, fast dependable execution
-//   - gemini-4-argon    — deprecated; Google routes it to carbon from 2026-12-15
+//   - gemini-4-argon    — superseded by carbon (Google's docs announce routing
+//     to carbon from 2026-12-15; models.get does not yet mark it deprecated)
 //
 // Thinking depth is set with thinkingLevel, not a token budget. Carbon and
 // Argon accept LOW/MEDIUM/HIGH; Neon and Hydrogen add XHIGH. MINIMAL is
@@ -91,14 +92,15 @@ type ModelCapabilities struct {
 
 // getModelCapabilities returns the capability profile for a model. Every
 // model is treated as the Gemini 4 generation; only the output cap differs.
-// Thinking and output share max_output_tokens, so the cap is the model's full
-// limit: 65,536 for carbon/neon/hydrogen, 32,768 for argon (and for any name
-// klein does not know, as the conservative choice).
+// Thinking and output share max_output_tokens, so the cap is the model's
+// outputTokenLimit from models.get: 65,536 for neon/hydrogen, 32,768 for
+// carbon/argon (and for any name klein does not know, as the conservative
+// choice). The API does not reject a larger maxOutputTokens, so a request
+// succeeding above these values is not evidence the model can emit more.
 func getModelCapabilities(model string) ModelCapabilities {
 	maxTokens := 32768
 	switch {
-	case strings.HasPrefix(model, modelGemini4Carbon),
-		strings.HasPrefix(model, modelGemini4Neon),
+	case strings.HasPrefix(model, modelGemini4Neon),
 		strings.HasPrefix(model, modelGemini4Hydrogen):
 		maxTokens = 65536
 	}

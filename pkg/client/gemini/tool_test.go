@@ -37,7 +37,7 @@ func TestGetGeminiModel(t *testing.T) {
 func TestGemini4Capabilities(t *testing.T) {
 	t.Parallel()
 	tests := map[string]int{
-		modelGemini4Carbon:   65536,
+		modelGemini4Carbon:   32768,
 		modelGemini4Neon:     65536,
 		modelGemini4Hydrogen: 65536,
 		modelGemini4Argon:    32768,

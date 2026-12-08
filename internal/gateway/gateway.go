@@ -152,6 +152,17 @@ func (gw *Gateway) handleInbound(ctx context.Context, msg InboundMessage) {
 		}
 	}
 
+	// "Now" for this message: the scheduler stamps fire time in the job's own
+	// timezone; adapter messages are shown in the host's local zone.
+	now := msg.Timestamp
+	if now.IsZero() {
+		now = time.Now()
+	}
+	isScheduled := strings.HasPrefix(msg.PeerID, "scheduler:")
+	if !isScheduled {
+		now = now.Local()
+	}
+
 	// Inject memory context
 	if memoryPrompt := gw.memory.BuildMemoryPrompt(); memoryPrompt != "" {
 		enrichedText = memoryPrompt + enrichedText
@@ -164,12 +175,17 @@ func (gw *Gateway) handleInbound(ctx context.Context, msg InboundMessage) {
 	//     (re)register the schedule.
 	//   - User messages get the [SCHEDULING CONTEXT] channel block so the
 	//     Schedule* tools can target replies back to this channel.
-	if strings.HasPrefix(msg.PeerID, "scheduler:") {
+	if isScheduled {
 		name := strings.TrimPrefix(msg.PeerID, "scheduler:")
-		enrichedText = scheduledRunPreamble(name, msg.ChannelType, msg.ChannelID) + enrichedText
+		enrichedText = scheduledRunPreamble(name, msg.ChannelType, msg.ChannelID, now) + enrichedText
 	} else if msg.ChannelID != "" {
 		enrichedText = fmt.Sprintf("[SCHEDULING CONTEXT] channel_type=%s channel_id=%s\n", msg.ChannelType, msg.ChannelID) + enrichedText
 	}
+
+	// The model has no clock of its own. Without this it infers "today" from
+	// the newest daily note in the memory context — which drifted the nightly
+	// memory job a day behind for every night it missed, permanently.
+	enrichedText = currentTimeLine(now) + enrichedText
 
 	// Resolve the skill: per-message override (used by scheduled jobs to
 	// run under a non-default skill like "market-narratives") falls back to
@@ -235,7 +251,10 @@ func (gw *Gateway) handleInbound(ctx context.Context, msg InboundMessage) {
 		// MemoryGet/MemorySearch and distill findings into memory. Logged for
 		// silent runs too.
 		if schedName, ok := strings.CutPrefix(msg.PeerID, "scheduler:"); ok {
-			if err := gw.memory.AppendRunLog(time.Now(), schedName, msg.Skill, responseText); err != nil {
+			// Log under the fire time (the date the prompt was told is
+			// "today"), not completion time: a 23:45 run finishing after
+			// midnight still belongs to the day it reviewed.
+			if err := gw.memory.AppendRunLog(now, schedName, msg.Skill, responseText); err != nil {
 				gw.logger.Warn("Failed to append run log", "schedule", schedName, "error", err)
 			}
 		}
@@ -370,7 +389,10 @@ func (gw *Gateway) skillListText(ctx context.Context) string {
 // e.g. a prompt phrased "毎朝8時に…送ってください" reads like a request to set UP
 // a schedule, so the model tries to register one and asks a user (who isn't
 // there) for channel info instead of producing the briefing.
-func scheduledRunPreamble(name, channelType, channelID string) string {
+//
+// now is the fire time in the schedule's timezone; the preamble pins "today" to
+// its date so date-relative prompts ("今日の runs/ ログ") resolve correctly.
+func scheduledRunPreamble(name, channelType, channelID string, now time.Time) string {
 	return fmt.Sprintf(`[SCHEDULED RUN name=%q channel_type=%s channel_id=%s]
 This is an automated, recurring scheduled task firing now — it is NOT a user
 speaking, and no user is present to reply. Execute the task below and output the
@@ -380,8 +402,19 @@ to register any schedule — this schedule already exists and just fired. If the
 task text reads like a scheduling request ("every morning at 8, send…"), that
 phrasing describes THIS schedule: perform the underlying work now (e.g. produce
 today's briefing).
+Today is %s. Wherever the task says "today" (今日), it means this date — never
+infer the date from the newest daily note or run log you can see.
 
-`, name, channelType, channelID)
+`, name, channelType, channelID, now.Format("2006-01-02 (Monday)"))
+}
+
+// currentTimeLine is the clock header prepended to every agent prompt.
+func currentTimeLine(now time.Time) string {
+	zone := now.Format("MST")
+	if loc := now.Location().String(); loc != "Local" && loc != zone {
+		zone += ", " + loc
+	}
+	return fmt.Sprintf("[CURRENT TIME] %s (%s, %s)\n", now.Format("2006-01-02 15:04"), now.Format("Monday"), zone)
 }
 
 // slashCommandRe matches a leading "/<name>" where name starts with a letter

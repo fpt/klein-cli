@@ -5,10 +5,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/fpt/klein-cli/internal/agentbackend"
 	"github.com/fpt/klein-cli/internal/app"
@@ -134,13 +132,9 @@ func runClawCommand(args []string) int {
 	}
 	defer gw.Close()
 
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		sig := <-sigCh
-		logger.Info("Received signal, shutting down", "signal", sig)
-		cancel()
-	}()
+	installShutdownHandler(cancel, clawShutdownTimeout, os.Stderr, os.Exit, func(format string, args ...any) {
+		logger.Info(fmt.Sprintf(format, args...))
+	})
 
 	fmt.Println("klein claw gateway starting...")
 	fmt.Printf("  Base dir: %s\n", baseDir)

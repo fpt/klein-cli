@@ -66,7 +66,7 @@ go run klein/main.go "Run go build on this project"
 # Multi-backend support
 go run klein/main.go -b anthropic "Analyze this codebase"
 go run klein/main.go -b openai -m gpt-6-luna "Create a REST API"
-go run klein/main.go -b gemini -m gemini-4-argon "Optimize this code"
+go run klein/main.go -b gemini -m gemini-4-carbon "Optimize this code"
 go run klein/main.go -b anthropic "Write unit tests"
 
 # Custom skills can be placed in .claude/skills/ (project) or ~/.claude/skills/ (personal)
@@ -913,7 +913,7 @@ The `allowed-tools` frontmatter field controls which tools are available to a sk
 - Dependencies:
   - `github.com/anthropics/anthropic-sdk-go v1.5.0`
   - `github.com/openai/openai-go/v2 v2.0.2`
-  - `google.golang.org/genai v1.75.0`
+  - `google.golang.org/genai v1.81.0`
   - `github.com/chzyer/readline v1.5.1` - Terminal interaction with cursor movement and autocomplete
   - `connectrpc.com/connect` - Connect-gRPC framework (supports Connect, gRPC, and gRPC-Web protocols)
   - `google.golang.org/protobuf` - Protocol Buffers runtime
@@ -958,7 +958,11 @@ one anywhere else in klein is not.
 - `gpt-6.1-sol` (no `none` effort; mapped to `low`)
 
 **Google Gemini Models:** (thinking depth via `thinkingLevel`, from `--effort`)
-- `gemini-4-argon` (alias `argon`) - **Default**; 32K output; tool calls require thought signatures, which klein echoes back
+- `gemini-4-carbon` (alias `carbon`) - **Default**; most capable reasoning; 32K output; thinking low/medium/high
+- `gemini-4-neon` (alias `neon`) - Fast frontier; 64K output; adds `xhigh` thinking
+- `gemini-4-hydrogen` (alias `hydrogen`) - Fast, dependable execution; 64K output; adds `xhigh` thinking
+- `gemini-4-argon` (alias `argon`) - Superseded by carbon (Google's docs announce routing to carbon from 2026-12-15); 32K output
+- All: tool calls require thought signatures, which klein echoes back. klein pins API version `v1beta` as the conservative choice — v1 also works (override with `GOOGLE_GENAI_API_VERSION`)
 
 `--effort` (`none|minimal|low|medium|high|xhigh|max`) applies to every direct
 backend; each client clamps it to what the model accepts. Older model

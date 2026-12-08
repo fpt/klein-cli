@@ -105,7 +105,7 @@ The `claw` object configures the `klein claw` gateway; see
 |---------|--------------|-----------------|
 | `anthropic` | `claude-sonnet-5-5` | *(Anthropic API)* |
 | `openai` | `gpt-6-luna` | *(OpenAI API)* |
-| `gemini` | `gemini-4-argon` | *(Google API)* |
+| `gemini` | `gemini-4-carbon` | *(Google API)* |
 | `codex` | *(codex-owned)* | *(codex app-server)* |
 | `appserver` | *(server-owned)* | *(the app-server)* |
 

@@ -769,7 +769,7 @@ func GetDefaultLLMSettingsForBackend(backend string) LLMSettings {
 	case "gemini":
 		return LLMSettings{
 			Backend:   "gemini",
-			Model:     "gemini-4-argon",
+			Model:     "gemini-4-carbon",
 			BaseURL:   "",
 			Thinking:  true,
 			MaxTokens: 0,

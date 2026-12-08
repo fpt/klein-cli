@@ -334,16 +334,10 @@ func offeredNames(t *testing.T, settings *config.Settings) []string {
 	return specNames(newToolHost(tool.NewCompositeToolManager(managers...)))
 }
 
-// isolatedSettings returns settings whose base dir is this test's own.
-//
-// Every offered-tool set includes the memory tools, and building one opens (and
-// migrates) the sqlite store under the base dir. Left at the default that store
-// is the developer's real ~/.klein/memory/memory.sqlite — shared by every test in
-// a package that runs them in parallel, and shared with whatever klein session
-// happens to be running. Two migrations racing there fail, the failure is
-// swallowed by design (offeredManagers cannot fail backend startup over it), and
-// the tool set silently comes back short: a flake in whichever test compares two
-// of them, on a machine that is not this one.
+// isolatedSettings returns settings whose base dir is this test's own, so the
+// memory and schedule tools in every offered-tool set point at a temp dir rather
+// than the developer's real ~/.klein — which parallel tests, and any running
+// klein session, would otherwise share.
 func isolatedSettings(t *testing.T) *config.Settings {
 	t.Helper()
 	s := config.NewSettings()

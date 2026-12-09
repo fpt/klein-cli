@@ -28,15 +28,11 @@ const (
 
 // neverOffloadTools lists tool names whose results must always stay inline.
 // These results are either small by construction or semantically important
-// (e.g. user answers, todo state) and must not be replaced with file stubs.
+// (e.g. user answers, task state) and must not be replaced with file stubs.
 var neverOffloadTools = map[string]bool{
 	"AskUserQuestion": true,
-	"TodoRead":        true,
-	"TodoWrite":       true,
 	"TaskCreate":      true,
 	"TaskUpdate":      true,
-	"TaskList":        true,
-	"TaskGet":         true,
 }
 
 // ToolResultStorage manages offloading of large tool results to disk.

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -40,8 +41,7 @@ type Agent struct {
 	llmClient          domain.LLM
 	allToolManagers    *tool.CompositeToolManager // ALL tool managers combined
 	deferredTools      *tool.DeferredToolManager  // tool-search view over allToolManagers (used when a skill omits allowed-tools)
-	todoToolManager    *tool.TodoToolManager
-	taskToolManager    *tool.TaskToolManager
+	taskToolManager    *tool.TaskToolManager      // nil when tools.task_tracking = "off"
 	askQuestionManager *tool.AskUserQuestionToolManager
 	planMode           *tool.PlanModeState // shared with planToolManager and guard
 	planToolManager    *tool.PlanToolManager
@@ -51,6 +51,8 @@ type Agent struct {
 	sharedState        domain.State
 	definitions        skill.DefinitionMap
 	sessionFilePath    string
+	lastRunUsage       message.TokenUsage // the last Invoke's usage, summed over its LLM calls
+	lastRunCalls       int                // the last Invoke's LLM call count
 	settings           *config.Settings
 	logger             *pkgLogger.Logger
 	out                io.Writer
@@ -244,7 +246,12 @@ func (a *Agent) runSubagent(
 	if err != nil {
 		return "", err
 	}
-	subToolManager := buildSubAgentToolManager(a.allToolManagers, allowed)
+	// The subagent's task list is its own, never its parent's.
+	var subTasks *tool.TaskToolManager
+	if a.taskToolManager != nil {
+		subTasks = tool.NewInMemoryTaskToolManager()
+	}
+	subToolManager := buildSubAgentToolManager(a.allToolManagers, allowed, subTasks, taskTrackingMode(a.settings))
 
 	if maxIterations <= 0 {
 		maxIterations = DefaultAgentMaxIterations
@@ -272,6 +279,9 @@ func (a *Agent) runSubagent(
 	}
 
 	situation := NewIterationAdvisor(a.allToolManagers)
+	if subTasks != nil {
+		situation = situation.WithTaskState(subTasks.SituationState)
+	}
 	reactClient, eventEmitter := react.NewReAct(llmWithTools, subToolManager, subState, situation, maxIterations)
 	defer reactClient.Close()
 	if a.settings != nil {
@@ -414,28 +424,43 @@ func intersectTools(defTools, bound []string) []string {
 	return out
 }
 
-// buildSubAgentToolManager constructs a filtered tool manager for sub-agents:
-// always strips Task to prevent recursion; respects the optional allowedTools
-// whitelist.
-func buildSubAgentToolManager(all *tool.CompositeToolManager, allowedTools []string) domain.ToolManager {
-	excluded := map[string]bool{"Task": true}
-	if len(allowedTools) > 0 {
-		filtered := make([]string, 0, len(allowedTools))
-		for _, name := range allowedTools {
-			if !excluded[name] {
-				filtered = append(filtered, name)
-			}
-		}
-		return skill.NewFilteredToolManager(all, filtered)
+// buildSubAgentToolManager is the tool view of a subagent: the parent's tools
+// filtered to allowedTools (all of them when empty), minus Task — a subagent
+// cannot dispatch further — and minus the parent's task tools. When the
+// subagent may track tasks it gets its own task manager (tasks) instead.
+//
+// A subagent has no ToolSearch through which to opt in, so it is offered the
+// task tools when its definition names one of them or when the setting is
+// "preload"; under the default ("deferred") an unnamed subagent goes without.
+func buildSubAgentToolManager(
+	all *tool.CompositeToolManager, allowedTools []string, tasks *tool.TaskToolManager, mode string,
+) domain.ToolManager {
+	filtered, namesTasks := subAgentToolNames(all, allowedTools)
+	view := domain.ToolManager(skill.NewFilteredToolManager(all, filtered))
+	if tasks != nil && (namesTasks || mode == config.TaskTrackingPreload) {
+		view = tool.NewCompositeToolManager(view, tasks)
 	}
-	allTools := all.GetTools()
-	names := make([]string, 0, len(allTools))
-	for name := range allTools {
-		if !excluded[string(name)] {
+	return view
+}
+
+// subAgentToolNames returns the parent tools a subagent may use — allowedTools,
+// or every tool when empty — without Task and the parent's task tools, and
+// whether allowedTools named a task tool explicitly.
+func subAgentToolNames(all *tool.CompositeToolManager, allowedTools []string) ([]string, bool) {
+	isTaskTool := func(name string) bool { return slices.Contains(tool.TaskToolNames, name) }
+	names := allowedTools
+	if len(names) == 0 {
+		for name := range all.GetTools() {
 			names = append(names, string(name))
 		}
 	}
-	return skill.NewFilteredToolManager(all, names)
+	filtered := make([]string, 0, len(names))
+	for _, name := range names {
+		if name != "Task" && !isTaskTool(name) {
+			filtered = append(filtered, name)
+		}
+	}
+	return filtered, slices.ContainsFunc(allowedTools, isTaskTool)
 }
 
 func truncate(s string, n int) string {
@@ -625,8 +650,7 @@ func resumeLatestSession(
 // agentTools bundles the tool managers an Agent keeps references to after
 // construction, plus the composite/deferred views the ReAct loop binds per skill.
 type agentTools struct {
-	todo        *tool.TodoToolManager
-	task        *tool.TaskToolManager
+	task        *tool.TaskToolManager // nil when task tracking is off
 	askQuestion *tool.AskUserQuestionToolManager
 	planMode    *tool.PlanModeState
 	plan        *tool.PlanToolManager
@@ -670,13 +694,12 @@ func agentFileSystemConfig(workingDir, memoryDir, toolResultsDir string) reposit
 func buildAgentTools(opts AgentOptions, skills skill.DefinitionMap, memoryDir, toolResultsDir string) agentTools {
 	workingDir := opts.WorkingDir
 
-	var todoToolManager *tool.TodoToolManager
+	// The task list is the session's own. It starts in memory; once the
+	// session file is known, NewAgentWithOptions points it at the file beside
+	// it (tool.SessionTaskFile), so a fresh session never inherits a list and
+	// --continue resumes one.
 	var taskToolManager *tool.TaskToolManager
-	if opts.IsInteractiveMode {
-		todoToolManager = tool.NewTodoToolManager(workingDir)
-		taskToolManager = tool.NewTaskToolManager(workingDir)
-	} else {
-		todoToolManager = tool.NewInMemoryTodoToolManager()
+	if taskTrackingMode(opts.Settings) != config.TaskTrackingOff {
 		taskToolManager = tool.NewInMemoryTaskToolManager()
 	}
 
@@ -697,7 +720,7 @@ func buildAgentTools(opts AgentOptions, skills skill.DefinitionMap, memoryDir, t
 
 	// Combine ALL tool managers into one composite.
 	managers := []domain.ToolManager{
-		todoToolManager, taskToolManager, filesystemManager, bashToolManager,
+		filesystemManager, bashToolManager,
 		tool.NewSearchToolManager(tool.SearchConfig{
 			// Searching is reading, so it is bounded by the same list — including
 			// the memory/tool-results/skills directories added above, which a
@@ -709,13 +732,18 @@ func buildAgentTools(opts AgentOptions, skills skill.DefinitionMap, memoryDir, t
 		tool.NewSkillToolManager(skills, workingDir), askQuestionManager, planToolManager,
 		taskAgentManager, agentRunManager, tool.NewResearcherToolManager(),
 	}
+	if taskToolManager != nil {
+		managers = append(managers, taskToolManager)
+	}
 	for _, mcpManager := range opts.MCPToolManagers {
 		managers = append(managers, mcpManager)
 	}
 	allToolManagers := tool.NewCompositeToolManager(managers...)
 
+	deferred := tool.NewDeferredToolManager(allToolManagers)
+	deferred.AddFamily(tool.TaskToolNames...)
+
 	return agentTools{
-		todo:        todoToolManager,
 		task:        taskToolManager,
 		askQuestion: askQuestionManager,
 		planMode:    planModeState,
@@ -723,8 +751,25 @@ func buildAgentTools(opts AgentOptions, skills skill.DefinitionMap, memoryDir, t
 		taskAgent:   taskAgentManager,
 		agentRuns:   agentRunManager,
 		all:         allToolManagers,
-		deferred:    tool.NewDeferredToolManager(allToolManagers),
+		deferred:    deferred,
 	}
+}
+
+// taskTrackingMode reads tools.task_tracking, defaulting to deferred.
+func taskTrackingMode(settings *config.Settings) string {
+	if settings == nil {
+		return config.TaskTrackingDeferred
+	}
+	return settings.Tools.TaskTrackingMode()
+}
+
+// useSessionTasks points the task list at the file kept beside the session
+// file. An empty path (one-shot, file mode) keeps the list in memory.
+func useSessionTasks(tasks *tool.TaskToolManager, sessionFile string) {
+	if tasks == nil || sessionFile == "" {
+		return
+	}
+	tasks.UseRepository(repository.NewFileTaskRepository(tool.SessionTaskFile(sessionFile)))
 }
 
 // NewAgent creates a new Agent with MCP tools and settings.
@@ -807,12 +852,12 @@ func NewAgentWithOptions(ctx context.Context, opts AgentOptions) (*Agent, func()
 	sharedState, sessionFilePath := newSharedSessionState(
 		isInteractiveMode, skipSessionRestore, opts.ContinueSession, workingDir, logger,
 	)
+	useSessionTasks(tools.task, sessionFilePath)
 
 	a := &Agent{
 		llmClient:          llmClient,
 		allToolManagers:    tools.all,
 		deferredTools:      tools.deferred,
-		todoToolManager:    tools.todo,
 		taskToolManager:    tools.task,
 		askQuestionManager: tools.askQuestion,
 		planMode:           tools.planMode,
@@ -937,7 +982,7 @@ func (a *Agent) Invoke(ctx context.Context, userInput string, skillName string, 
 		return nil, fmt.Errorf("failed to create LLM client with tools: %w", err)
 	}
 
-	situation := NewIterationAdvisor(a.allToolManagers).
+	situation := NewIterationAdvisor(a.allToolManagers).WithTaskState(a.taskSituation()).
 		WithRoutingHint(a.router.Route(userInput, skillName, a.sharedState.GetMessages()))
 	if usingDeferred {
 		situation = situation.WithDeferredHint(a.deferredTools.CatalogHint())
@@ -1031,13 +1076,10 @@ func (a *Agent) Invoke(ctx context.Context, userInput string, skillName string, 
 		}
 	}
 
-	// Build the user-facing prompt content
+	// Build the user-facing prompt content. The task list is not appended
+	// here: it reaches the model through the situation message (see
+	// WithTaskState), which is not stored in the history.
 	userPrompt := userInput
-	if a.todoToolManager != nil {
-		if todosContext := a.todoToolManager.GetTodosForPrompt(); todosContext != "" {
-			userPrompt = fmt.Sprintf("%s\n\n## Current Todos:\n%s\n\nUse TodoWrite tool to update todos as you progress.", userPrompt, todosContext)
-		}
-	}
 
 	// Expand line-based @filename includes in the user prompt
 	if strings.Contains(userPrompt, "@") {
@@ -1104,6 +1146,7 @@ func (a *Agent) Invoke(ctx context.Context, userInput string, skillName string, 
 			approvalErrors = append(approvalErrors, err)
 		}
 	}
+	a.lastRunUsage, a.lastRunCalls = reactClient.RunUsage()
 
 	if err != nil {
 		if len(approvalErrors) > 0 {
@@ -1343,12 +1386,26 @@ func (a *Agent) EnablePersistence(filePath string) error {
 	}
 	a.sharedState = newState
 	a.sessionFilePath = filePath
+	useSessionTasks(a.taskToolManager, filePath)
 	return nil
 }
 
-// ClearHistory clears the conversation history.
+// ClearHistory clears the conversation history, and the task list with it:
+// tasks describe work the cleared conversation no longer remembers.
 func (a *Agent) ClearHistory() {
 	a.sharedState.Clear()
+	if a.taskToolManager != nil {
+		a.taskToolManager.Reset()
+	}
+}
+
+// taskSituation renders the session's task list for the situation message,
+// or nil when task tracking is off.
+func (a *Agent) taskSituation() func() string {
+	if a.taskToolManager == nil {
+		return nil
+	}
+	return a.taskToolManager.SituationState
 }
 
 // InvokeWithOptions creates a ReAct client with all tools and configured maxIterations.
@@ -1366,7 +1423,7 @@ func (a *Agent) InvokeWithOptions(ctx context.Context, prompt string) (message.M
 		return nil, fmt.Errorf("failed to create LLM client with tools: %w", err)
 	}
 
-	situation := NewIterationAdvisor(a.allToolManagers)
+	situation := NewIterationAdvisor(a.allToolManagers).WithTaskState(a.taskSituation())
 
 	maxIterations := DefaultAgentMaxIterations
 	if a.settings != nil && a.settings.Agent.MaxIterations > 0 {
@@ -1459,7 +1516,7 @@ func (a *Agent) GetTaskSummary() string {
 	if a.taskToolManager == nil {
 		return ""
 	}
-	return a.taskToolManager.GetToolState()
+	return a.taskToolManager.Summary()
 }
 
 // GetTaskListDisplay returns the full task list formatted for display, or "" if none.
@@ -1467,14 +1524,7 @@ func (a *Agent) GetTaskListDisplay() string {
 	if a.taskToolManager == nil {
 		return ""
 	}
-	result, err := a.taskToolManager.CallTool(context.Background(), "TaskList", nil)
-	if err != nil || result.Error != "" {
-		return ""
-	}
-	if result.Text == "No tasks." {
-		return ""
-	}
-	return result.Text
+	return a.taskToolManager.ListDisplay()
 }
 
 // OutWriter returns the output writer used for streaming thinking/log lines.
@@ -1852,4 +1902,11 @@ func (a *Agent) postCompactRestore(ctx context.Context) {
 	if count > 0 {
 		a.logger.Info("Post-compact context restoration", "files_restored", count)
 	}
+}
+
+// LastRunUsage returns the token usage of the last Invoke, summed over all of
+// its LLM calls, and how many calls it made. (LastTokenUsage on the client
+// reports only the final call.)
+func (a *Agent) LastRunUsage() (message.TokenUsage, int) {
+	return a.lastRunUsage, a.lastRunCalls
 }

@@ -54,8 +54,10 @@ type ReAct struct {
 	status           domain.AgentStatus
 	currentIteration int // current iteration count
 	pendingToolCall  message.Message
-	usedTokens       int // cumulative TotalTokens across LLM calls this run
-	tokenBudget      int // 0 = unlimited; exceeded → ErrTokenBudgetExceeded
+	usedTokens       int                // cumulative TotalTokens across LLM calls this run
+	runUsage         message.TokenUsage // the run's usage, summed over its LLM calls
+	runCalls         int                // LLM calls made this run
+	tokenBudget      int                // 0 = unlimited; exceeded → ErrTokenBudgetExceeded
 
 	// toolResultTransform is an optional hook applied to every tool result
 	// before it is stored in the conversation state. Intended for tool result
@@ -215,8 +217,20 @@ func (r *ReAct) accumulateUsage() {
 	if usageProvider, ok := r.llmClient.(domain.TokenUsageProvider); ok {
 		if usage, ok2 := usageProvider.LastTokenUsage(); ok2 {
 			r.usedTokens += usage.TotalTokens
+			r.runUsage.InputTokens += usage.InputTokens
+			r.runUsage.OutputTokens += usage.OutputTokens
+			r.runUsage.TotalTokens += usage.TotalTokens
+			r.runUsage.CachedTokens += usage.CachedTokens
+			r.runUsage.CacheCreationTokens += usage.CacheCreationTokens
+			r.runCalls++
 		}
 	}
+}
+
+// RunUsage returns the token usage summed over every LLM call of this run
+// (including resumes after approval), and the number of calls.
+func (r *ReAct) RunUsage() (message.TokenUsage, int) {
+	return r.runUsage, r.runCalls
 }
 
 // SetTokenBudget caps the cumulative token usage (TotalTokens summed over all

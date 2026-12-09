@@ -27,6 +27,7 @@ type Settings struct {
 	MCP   MCPSettings   `toml:"mcp"`
 	Agent AgentSettings `toml:"agent"`
 	Bash  BashSettings  `toml:"bash,omitempty"`
+	Tools ToolsSettings `toml:"tools,omitempty"`
 
 	// BaseDir is the root for shared per-user state (sessions, memory, the
 	// schedule store). Empty resolves to ~/.klein. It is env-expanded on load.
@@ -710,6 +711,33 @@ func LoadSettings(configPath string) (*Settings, error) {
 	return settings, nil
 }
 
+// Task-tracking modes for ToolsSettings.TaskTracking.
+const (
+	// TaskTrackingDeferred (the default) leaves TaskCreate/TaskUpdate in the
+	// ToolSearch catalog: a session pays nothing for them until the model
+	// loads them, and opts into task tracking by doing so.
+	TaskTrackingDeferred = "deferred"
+	// TaskTrackingPreload offers the task tools from the first request.
+	TaskTrackingPreload = "preload"
+	// TaskTrackingOff does not register the task tools at all.
+	TaskTrackingOff = "off"
+)
+
+// ToolsSettings configures which tool families klein offers and how.
+type ToolsSettings struct {
+	// TaskTracking is one of TaskTrackingDeferred (empty = default),
+	// TaskTrackingPreload or TaskTrackingOff. See doc/task_management_design.md.
+	TaskTracking string `toml:"task_tracking,omitempty"`
+}
+
+// TaskTrackingMode returns the task-tracking mode, defaulting to deferred.
+func (t ToolsSettings) TaskTrackingMode() string {
+	if t.TaskTracking == "" {
+		return TaskTrackingDeferred
+	}
+	return t.TaskTracking
+}
+
 // GetDefaultSettings returns default application settings
 func GetDefaultSettings() *Settings {
 	return &Settings{
@@ -861,6 +889,13 @@ func ValidateSettings(settings *Settings) error {
 		return fmt.Errorf(
 			"unsupported LLM backend: %s (must be 'openai', 'anthropic', 'gemini', 'codex', or 'appserver')",
 			settings.LLM.Backend)
+	}
+
+	switch settings.Tools.TaskTracking {
+	case "", TaskTrackingDeferred, TaskTrackingPreload, TaskTrackingOff:
+	default:
+		return fmt.Errorf("tools.task_tracking = %q; want %q (the default), %q or %q",
+			settings.Tools.TaskTracking, TaskTrackingDeferred, TaskTrackingPreload, TaskTrackingOff)
 	}
 
 	// An app-server backend manages its own model and auth, so an empty model is

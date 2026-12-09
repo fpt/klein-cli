@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	pkgLogger "github.com/fpt/klein-cli/pkg/logger"
 	"github.com/fpt/klein-cli/pkg/message"
@@ -219,6 +220,14 @@ func (a *MCPToolAdapter) Handler() func(ctx context.Context, args message.ToolAr
 		// Extract text content from result; images (screenshots from a
 		// perception server) ride along so a vision model can see them.
 		textContent := extractTextFromMCPResult(result)
+		// A failed call is an error result whether or not it carries a message;
+		// returned as plain text it would read to the model as a success.
+		if result != nil && result.IsError {
+			if textContent == "" {
+				textContent = "tool execution failed"
+			}
+			return message.NewToolResultError(textContent), nil
+		}
 		if images := extractImagesFromMCPResult(result); len(images) > 0 {
 			return message.NewToolResultWithImages(textContent, images), nil
 		}
@@ -249,38 +258,32 @@ func isRequired(propName string, required []string) bool {
 	return slices.Contains(required, propName)
 }
 
+// extractTextFromMCPResult joins the text of every content item in result,
+// in order, one per line. Image items are skipped here — they are carried
+// separately by extractImagesFromMCPResult.
 func extractTextFromMCPResult(result *mcpapi.CallToolResult) string {
 	if result == nil {
 		return ""
 	}
-
-	// Handle different content types
-	if len(result.Content) > 0 {
-		// Try to extract text from the first content item
-		firstContent := result.Content[0]
-
-		// Try different content types from MCP API
-		switch content := firstContent.(type) {
+	var parts []string
+	for _, c := range result.Content {
+		switch content := c.(type) {
 		case mcpapi.TextContent:
-			return content.Text
+			parts = append(parts, content.Text)
+		case *mcpapi.TextContent:
+			parts = append(parts, content.Text)
+		case mcpapi.ImageContent, *mcpapi.ImageContent:
+			// carried as an image, not as text
 		default:
-			// Also try to access Text field if it exists (for different content implementations)
-			if hasText, ok := firstContent.(interface{ GetText() string }); ok {
-				return hasText.GetText()
+			if hasText, ok := c.(interface{ GetText() string }); ok {
+				parts = append(parts, hasText.GetText())
+				continue
 			}
-
-			// For other content types, log and return formatted string
-			logger.Warn("Unhandled MCP content type, attempting string conversion", "type", fmt.Sprintf("%T", firstContent))
-			return fmt.Sprintf("%v", firstContent)
+			logger.Warn("Unhandled MCP content type, attempting string conversion", "type", fmt.Sprintf("%T", c))
+			parts = append(parts, fmt.Sprintf("%v", c))
 		}
 	}
-
-	// Check if it's an error result
-	if result.IsError {
-		return "Error: Tool execution failed"
-	}
-
-	return ""
+	return strings.Join(parts, "\n")
 }
 
 // extractImagesFromMCPResult returns the base64 data of every image item in

@@ -5,35 +5,46 @@ import (
 	"strings"
 
 	"github.com/openai/openai-go/v3/shared"
+
+	pkgLogger "github.com/fpt/klein-cli/pkg/logger"
 )
 
-// The only OpenAI models klein adopts (the gpt-6 line).
+var logger = pkgLogger.NewComponentLogger("openai-client")
+
+// The OpenAI models klein adopts (the gpt-6 line).
 const (
-	ModelAstra = shared.ChatModelGPT6Astra
-	ModelLuna  = shared.ChatModelGPT6Luna
-	ModelSol   = shared.ChatModelGPT6Sol
-	ModelSol61 = shared.ChatModelGPT6_1Sol
+	ModelAstra   = shared.ChatModelGPT6Astra
+	ModelLuna    = shared.ChatModelGPT6Luna
+	ModelSol     = shared.ChatModelGPT6Sol
+	ModelSol61   = shared.ChatModelGPT6_1Sol
+	ModelTerra61 = shared.ChatModelGPT6_1Terra
+	ModelAstra62 = shared.ChatModelGPT6_2Astra
+	ModelSol62   = shared.ChatModelGPT6_2Sol
 )
 
-// SupportedModels lists every OpenAI model klein accepts.
-var SupportedModels = []string{ModelAstra, ModelLuna, ModelSol, ModelSol61}
+// SupportedModels lists every OpenAI model klein adopts.
+var SupportedModels = []string{ModelAstra, ModelLuna, ModelSol, ModelSol61, ModelTerra61, ModelAstra62, ModelSol62}
 
-// defaultModel is used when an unknown/unsupported model name is supplied.
+// defaultModel is used when no model name is supplied.
 const defaultModel = ModelLuna
 
 // getOpenAIModel maps a user-supplied model name to the model actually used.
-// Unsupported names fall back to the default.
+// An empty name selects the default. Any other name is used as given, even one
+// klein does not list: swapping it for the default would run a different model
+// than the one asked for without saying so, while passing it through lets the
+// API report an unknown name as an error. (The Gemini client does the same.)
 func getOpenAIModel(model string) string {
-	if isValidOpenAIModel(model) {
-		return model
+	if model == "" {
+		return defaultModel
 	}
-	return defaultModel
+	if !isValidOpenAIModel(model) {
+		logger.Warn("OpenAI model is not one klein lists; passing it through unchanged", "model", model)
+	}
+	return model
 }
 
 // isValidOpenAIModel reports whether model is one klein adopts: one of
 // SupportedModels, or a dated variant of one (e.g. "gpt-6-luna-2026-09-01").
-// Anything else — including older gpt-5.x families — is rejected and falls
-// back to the default.
 func isValidOpenAIModel(model string) bool {
 	if slices.Contains(SupportedModels, model) {
 		return true
@@ -43,21 +54,28 @@ func isValidOpenAIModel(model string) bool {
 	})
 }
 
-// modelsWithoutNoneEffort reject reasoning effort "none" (probed against the
-// API). No adopted model accepts "minimal"; every one accepts low through max.
-var modelsWithoutNoneEffort = []string{ModelAstra, ModelSol61}
+// modelsWithNoneEffort accept reasoning effort "none" (probed against the API).
+// It is an allowlist rather than a denylist so that a model not probed yet —
+// the newer gpt-6.1/6.2 models, or any name passed through unlisted — gets
+// "none" raised to "low", which every gpt-6 model accepts, instead of a request
+// the API may reject. No adopted model accepts "minimal"; every probed one
+// accepts low through max.
+var modelsWithNoneEffort = []string{ModelLuna, ModelSol}
 
 // supportedEffort clamps effort to a level model accepts, moving up rather
 // than failing the request: minimal becomes none, and none becomes low where
-// the model has no none level.
+// the model is not known to have a none level.
 func supportedEffort(model string, effort shared.ReasoningEffort) shared.ReasoningEffort {
 	if effort == shared.ReasoningEffortMinimal {
 		effort = shared.ReasoningEffortNone
 	}
-	lacksNone := slices.ContainsFunc(modelsWithoutNoneEffort, func(m string) bool {
+	hasNone := slices.ContainsFunc(modelsWithNoneEffort, func(m string) bool {
+		// A dated variant ("gpt-6-sol-2026-…") shares its base model's levels.
+		// gpt-6.1-sol does not start with "gpt-6-sol-", so the prefix match
+		// cannot confuse versions.
 		return model == m || strings.HasPrefix(model, m+"-")
 	})
-	if effort == shared.ReasoningEffortNone && lacksNone {
+	if effort == shared.ReasoningEffortNone && !hasNone {
 		effort = shared.ReasoningEffortLow
 	}
 	return effort
@@ -89,8 +107,8 @@ var capGPT6 = ModelCapabilities{
 }
 
 // getModelCapabilities returns the capability profile for a model. All adopted
-// models share one profile (they are the same generation); an unsupported name
-// has already been mapped to the default by getOpenAIModel.
+// models share one profile (they are the same generation); an unlisted name
+// passed through by getOpenAIModel is assumed to be a gpt-6 model as well.
 func getModelCapabilities(_ string) ModelCapabilities {
 	return capGPT6
 }

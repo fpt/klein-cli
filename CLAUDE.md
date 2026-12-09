@@ -958,6 +958,9 @@ one anywhere else in klein is not.
 - `gpt-6-sol`
 - `gpt-6-astra` (no `none` effort; mapped to `low`)
 - `gpt-6.1-sol` (no `none` effort; mapped to `low`)
+- `gpt-6.1-terra`, `gpt-6.2-astra`, `gpt-6.2-sol` (effort levels not probed yet; `none` mapped to `low`)
+- Any other name is passed through unchanged (with a warning), so an unknown model
+  fails at the API instead of silently running `gpt-6-luna`
 
 **Google Gemini Models:** (thinking depth via `thinkingLevel`, from `--effort`)
 - `gemini-4-carbon` (alias `carbon`) - **Default**; most capable reasoning; 32K output; thinking low/medium/high

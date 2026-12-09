@@ -43,6 +43,12 @@ func TestSupportedEffort(t *testing.T) {
 		{ModelAstra, shared.ReasoningEffortMinimal, shared.ReasoningEffortLow},
 		{ModelSol61 + "-2026-10-01", shared.ReasoningEffortNone, shared.ReasoningEffortLow},
 		{ModelLuna, shared.ReasoningEffortMax, shared.ReasoningEffortMax},
+		{ModelSol + "-2026-10-01", shared.ReasoningEffortNone, shared.ReasoningEffortNone},
+		// Not probed (newer or unlisted): none is raised to low, the safe side.
+		{ModelSol62, shared.ReasoningEffortNone, shared.ReasoningEffortLow},
+		{ModelTerra61, shared.ReasoningEffortNone, shared.ReasoningEffortLow},
+		{"gpt-6.3-sol", shared.ReasoningEffortNone, shared.ReasoningEffortLow},
+		{ModelSol62, shared.ReasoningEffortHigh, shared.ReasoningEffortHigh},
 	}
 	for _, tc := range cases {
 		if got := supportedEffort(tc.model, tc.in); got != tc.want {

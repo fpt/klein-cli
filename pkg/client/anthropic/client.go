@@ -171,7 +171,7 @@ func (c *AnthropicClient) ChatWithToolChoice(ctx context.Context, messages []mes
 	}
 
 	c.applyThinking(&messageParams)
-	c.applyHistoryCaching(&messageParams)
+	c.applyHistoryCaching(&messageParams, c.sessionID)
 
 	// Forcing a tool ("any"/"tool") is rejected while thinking is on, and
 	// Claude 5 models always think, so it becomes "auto"; the prompt carries
@@ -226,7 +226,7 @@ func (c *AnthropicClient) Chat(ctx context.Context, messages []message.Message, 
 	// Claude 5 models think whether or not it is requested; enableThinking
 	// only controls whether the thinking is shown.
 	c.applyThinking(&messageParams)
-	c.applyHistoryCaching(&messageParams)
+	c.applyHistoryCaching(&messageParams, c.sessionID)
 
 	// Use streaming for all models (thinking display only if enabled and supported)
 	return c.chatWithStreaming(ctx, messageParams, enableThinking, enableThinking, thinkingChan)
@@ -299,7 +299,7 @@ func (c *AnthropicClient) chatWithStreaming(ctx context.Context, messageParams a
 	// Capture token usage BEFORE any early return: tool-calling turns are the
 	// majority of agentic runs, and an empty or refused response is billed too.
 	c.lastUsage = usageFrom(acc.Usage)
-	c.noteResponse(&messageParams, &acc)
+	c.noteResponse(&messageParams, c.sessionID, &acc)
 
 	// Now process the accumulated message like the non-streaming version
 

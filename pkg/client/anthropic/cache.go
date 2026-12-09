@@ -3,6 +3,7 @@ package anthropic
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"sync"
 
 	"github.com/anthropics/anthropic-sdk-go"
@@ -30,8 +31,8 @@ import (
 // conversations remembers the last response id per conversation, so a request
 // is compared with the previous request of the same conversation. The core is
 // shared by every wrapper, including subagents running alongside their
-// parent, so a single "last id" would compare unrelated conversations and
-// report misses that are not.
+// parent and each other, so a single "last id" — or one per prompt — would
+// compare unrelated conversations and report misses that are not.
 type conversations struct {
 	mu   sync.Mutex
 	last map[string]string // conversation key → previous response id
@@ -55,15 +56,26 @@ func (c *conversations) record(key, id string) {
 	c.last[key] = id
 }
 
-// conversationKey identifies a conversation by what opens it: the model and
-// the system prompt. A subagent's prompt differs from its parent's, so the two
-// are told apart; turns of one conversation share it.
-func conversationKey(model anthropic.Model, system []anthropic.TextBlockParam) string {
+// conversationKey identifies a conversation by what opens it: the model, the
+// system prompt, and the first message — plus the session ID when the caller
+// set one. Turns of one conversation share all of these. The first message is
+// what tells apart conversations that share a prompt: a subagent from its
+// parent, and above all several subagents of one type running side by side
+// (an explore fan-out), whose prompts are identical and whose tasks are not.
+func conversationKey(params *anthropic.MessageNewParams, sessionID string) string {
 	h := sha256.New()
-	h.Write([]byte(model))
-	for _, b := range system {
+	h.Write([]byte(params.Model))
+	h.Write([]byte{0})
+	h.Write([]byte(sessionID))
+	for _, b := range params.System {
 		h.Write([]byte{0})
 		h.Write([]byte(b.Text))
+	}
+	if len(params.Messages) > 0 {
+		if first, err := json.Marshal(params.Messages[0]); err == nil {
+			h.Write([]byte{0})
+			h.Write(first)
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
@@ -71,17 +83,17 @@ func conversationKey(model anthropic.Model, system []anthropic.TextBlockParam) s
 // applyHistoryCaching turns on caching of the conversation history and, when
 // this conversation has made a request before, cache-miss diagnostics against
 // it.
-func (c *AnthropicCore) applyHistoryCaching(params *anthropic.MessageNewParams) {
+func (c *AnthropicCore) applyHistoryCaching(params *anthropic.MessageNewParams, sessionID string) {
 	params.CacheControl = anthropic.NewCacheControlEphemeralParam()
-	if prev := c.conversations.previous(conversationKey(params.Model, params.System)); prev != "" {
+	if prev := c.conversations.previous(conversationKey(params, sessionID)); prev != "" {
 		params.Diagnostics = anthropic.DiagnosticsParam{PreviousMessageID: anthropic.String(prev)}
 	}
 }
 
 // noteResponse records the response as its conversation's latest and logs a
 // cache miss the API diagnosed.
-func (c *AnthropicCore) noteResponse(params *anthropic.MessageNewParams, acc *anthropic.Message) {
-	c.conversations.record(conversationKey(params.Model, params.System), acc.ID)
+func (c *AnthropicCore) noteResponse(params *anthropic.MessageNewParams, sessionID string, acc *anthropic.Message) {
+	c.conversations.record(conversationKey(params, sessionID), acc.ID)
 
 	reason := acc.Diagnostics.CacheMissReason
 	if !acc.Diagnostics.JSON.CacheMissReason.Valid() || reason.Type == "" {

@@ -25,34 +25,50 @@ func TestUsageFromCountsCachedTokensAsInput(t *testing.T) {
 }
 
 // Every request caches the history; diagnostics are asked for once the same
-// conversation has a previous response, and never against another one.
+// conversation has a previous response, and never against another one — not
+// a subagent with its own prompt, not a sibling with the same prompt and a
+// different task, not another session.
 func TestApplyHistoryCaching(t *testing.T) {
 	t.Parallel()
 	c := &AnthropicCore{model: "claude-sonnet-5-5"}
-	params := func(system string) *anthropic.MessageNewParams {
-		return &anthropic.MessageNewParams{Model: "claude-sonnet-5-5", System: []anthropic.TextBlockParam{{Text: system}}}
+	params := func(system, task string, later ...string) *anthropic.MessageNewParams {
+		msgs := []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock(task))}
+		for _, m := range later {
+			msgs = append(msgs, anthropic.NewAssistantMessage(anthropic.NewTextBlock(m)))
+		}
+		return &anthropic.MessageNewParams{Model: "claude-sonnet-5-5",
+			System: []anthropic.TextBlockParam{{Text: system}}, Messages: msgs}
 	}
 
-	first := params("parent")
-	c.applyHistoryCaching(first)
+	first := params("explore", "find the parser")
+	c.applyHistoryCaching(first, "")
 	if first.CacheControl.Type != "ephemeral" {
 		t.Errorf("history not cached: %+v", first.CacheControl)
 	}
 	if first.Diagnostics.PreviousMessageID.Valid() {
 		t.Error("first turn has no previous message to compare with")
 	}
-	c.noteResponse(first, &anthropic.Message{ID: "msg_1"})
+	c.noteResponse(first, "", &anthropic.Message{ID: "msg_1"})
 
-	second := params("parent")
-	c.applyHistoryCaching(second)
+	// The same conversation, a turn later.
+	second := params("explore", "find the parser", "found it in parse.go")
+	c.applyHistoryCaching(second, "")
 	if second.Diagnostics.PreviousMessageID.Value != "msg_1" {
 		t.Errorf("previous_message_id = %v, want msg_1", second.Diagnostics.PreviousMessageID)
 	}
 
-	sub := params("subagent")
-	c.applyHistoryCaching(sub)
-	if sub.Diagnostics.PreviousMessageID.Valid() {
-		t.Error("a subagent was compared with its parent's conversation")
+	for name, p := range map[string]struct {
+		params  *anthropic.MessageNewParams
+		session string
+	}{
+		"a subagent with its own prompt":                {params("plan", "find the parser"), ""},
+		"a sibling with the same prompt, another task":  {params("explore", "find the lexer"), ""},
+		"another session with the same prompt and task": {params("explore", "find the parser"), "s2"},
+	} {
+		c.applyHistoryCaching(p.params, p.session)
+		if p.params.Diagnostics.PreviousMessageID.Valid() {
+			t.Errorf("%s was compared with another conversation", name)
+		}
 	}
 }
 
@@ -71,8 +87,8 @@ func TestNoteResponseReadsCacheMissReason(t *testing.T) {
 	}
 	c := &AnthropicCore{}
 	p := &anthropic.MessageNewParams{Model: "m"}
-	c.noteResponse(p, &m) // must not panic; records the id
-	if c.conversations.previous(conversationKey("m", nil)) != "msg_2" {
+	c.noteResponse(p, "", &m) // must not panic; records the id
+	if c.conversations.previous(conversationKey(p, "")) != "msg_2" {
 		t.Error("response id not recorded")
 	}
 }

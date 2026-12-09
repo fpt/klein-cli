@@ -87,3 +87,9 @@ func bashLooksLikeWrite(cmd string) bool {
 	}
 	return false
 }
+
+// GetTool looks a tool up in the inner manager's whole catalog, so a wrapper
+// does not hide a deferred tool from domain.LookupTool.
+func (g *PlanModeGuard) GetTool(name message.ToolName) (message.Tool, bool) {
+	return domain.LookupTool(g.inner, name)
+}

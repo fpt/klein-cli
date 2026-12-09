@@ -4,9 +4,9 @@ import (
 	"testing"
 )
 
-// TestGetOpenAIModel pins the adoption policy: only the gpt-6 line is
-// accepted. Everything else — including the older gpt-5.x lines — falls back
-// to the default (luna).
+// TestGetOpenAIModel pins the model-name policy: an empty name selects the
+// default (luna); any other name is used as given — listed or not — so an
+// unknown one surfaces as an API error instead of silently running luna.
 func TestGetOpenAIModel(t *testing.T) {
 	t.Parallel()
 	testCases := []struct {
@@ -18,11 +18,12 @@ func TestGetOpenAIModel(t *testing.T) {
 		{ModelSol, ModelSol},
 		{ModelSol61, ModelSol61},
 		{ModelLuna + "-2026-09-01", ModelLuna + "-2026-09-01"}, // dated variant of an adopted model
-		// Not adopted → default fallback.
-		{"gpt-5.6-luna", defaultModel},
-		{"gpt-5.5", defaultModel},
-		{"gpt-4o", defaultModel},
-		{"unknown-model", defaultModel},
+		{ModelSol62, ModelSol62},
+		{ModelAstra62, ModelAstra62},
+		{ModelTerra61, ModelTerra61},
+		// Unlisted → passed through, never swapped for the default.
+		{"unknown-model", "unknown-model"},
+		// Empty → default.
 		{"", defaultModel},
 	}
 

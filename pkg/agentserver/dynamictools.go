@@ -81,6 +81,14 @@ func ptrStr(s *string) string {
 func (h *toolHandler) ItemCommandExecutionRequestApproval(
 	ctx context.Context, p protocol.CommandExecutionRequestApprovalParams,
 ) (*protocol.CommandExecutionRequestApprovalResponse, error) {
+	// humanCommand is a checkpoint the server wants a person to decide afresh.
+	// Nothing on this side can promise that: a nil Approver accepts everything,
+	// and an allowlist in front of the prompt answers without asking anyone. So
+	// it is declined outright, as the SDK's own AutoApproveHandler does, rather
+	// than handed to an Approver that might accept it unseen.
+	if p.Kind == protocol.CommandExecutionApprovalKindHumanCommand {
+		return &protocol.CommandExecutionRequestApprovalResponse{Decision: cmdDecisionDecline}, nil
+	}
 	summary := ptrStr(p.Command)
 	if cwd := ptrStr(p.Cwd); cwd != "" {
 		summary += "  (in " + cwd + ")"

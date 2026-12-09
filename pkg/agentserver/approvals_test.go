@@ -80,3 +80,30 @@ func TestApprovalWriteStdinWithholdsCommands(t *testing.T) {
 		t.Errorf("summary should say it is stdin for python3: %q", got.Summary)
 	}
 }
+
+// A humanCommand checkpoint needs a fresh human decision, which neither a nil
+// approver nor an allowlist can give: it is declined without asking either.
+func TestApprovalHumanCommandDeclined(t *testing.T) {
+	t.Parallel()
+	params := protocol.CommandExecutionRequestApprovalParams{
+		Kind:           protocol.CommandExecutionApprovalKindHumanCommand,
+		Command:        strptr("ls"),
+		CommandActions: []interface{}{map[string]any{"type": "unknown", "command": "ls"}},
+	}
+	var got ApprovalRequest
+	for name, h := range map[string]*toolHandler{
+		"nil approver":   {},
+		"approving stub": {approver: stubApprover{seen: &got, allow: true}},
+	} {
+		resp, err := h.ItemCommandExecutionRequestApproval(context.Background(), params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.Decision.Kind() != protocol.CommandExecutionApprovalDecisionKindDecline {
+			t.Errorf("%s: humanCommand should be declined, got %q", name, resp.Decision.Kind())
+		}
+	}
+	if got.Summary != "" {
+		t.Errorf("humanCommand reached the approver: %+v", got)
+	}
+}

@@ -3,8 +3,8 @@ package gemini
 import (
 	"context"
 	"fmt"
+	"iter"
 	"os"
-	"strings"
 
 	"google.golang.org/genai"
 
@@ -64,9 +64,18 @@ func NewGeminiClientWithTokens(model string, maxTokens int, effort string) (*Gem
 
 	ctx := context.Background()
 	client, err := genai.NewClient(ctx, &genai.ClientConfig{
-		APIKey:      apiKey,
-		Backend:     genai.BackendGeminiAPI,
-		HTTPOptions: genai.HTTPOptions{APIVersion: apiVersion()},
+		APIKey:  apiKey,
+		Backend: genai.BackendGeminiAPI,
+		HTTPOptions: genai.HTTPOptions{
+			APIVersion: apiVersion(),
+			// Retries are opt-in in the SDK: without RetryOptions a 503 or 429
+			// is a single attempt that fails the whole run. The zero value takes
+			// the SDK defaults (5 attempts, exponential backoff, retrying 408/
+			// 429/500/502/503/504/529). This covers an error returned as the
+			// HTTP status; one sent as an SSE event after a 200 is retried by
+			// streamWithRetry.
+			RetryOptions: &genai.HTTPRetryOptions{},
+		},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Gemini client: %w", err)
@@ -129,6 +138,7 @@ func (c *GeminiClient) ConfigureModelSideCache(opts domain.ModelSideCacheOptions
 
 // Chat implements the basic LLM interface with thinking control
 func (c *GeminiClient) Chat(ctx context.Context, messages []message.Message, enableThinking bool, thinkingChan chan<- string) (message.Message, error) {
+	c.lastUsage = message.TokenUsage{}
 	// Convert internal messages to Gemini format
 	geminiContents := make([]*genai.Content, 0)
 	var systemInstruction *genai.Content
@@ -186,31 +196,7 @@ func (c *GeminiClient) Chat(ctx context.Context, messages []message.Message, ena
 		return nil, fmt.Errorf("Gemini API call failed: %w", err)
 	}
 
-	// Debug: Log token usage from Gemini API response
-	if resp.UsageMetadata != nil {
-		maxTokens := c.maxTokens
-		inputTokens := resp.UsageMetadata.PromptTokenCount
-		outputTokens := resp.UsageMetadata.CandidatesTokenCount
-		totalTokens := resp.UsageMetadata.TotalTokenCount
-		utilizationPct := float64(outputTokens) / float64(maxTokens) * 100
-
-		// Store token usage for telemetry consumers
-		c.lastUsage = message.TokenUsage{
-			InputTokens:  int(inputTokens),
-			OutputTokens: int(outputTokens),
-			TotalTokens:  int(totalTokens),
-		}
-
-		geminiLogger.DebugWithIntention(pkgLogger.IntentionStatistics, "Gemini API Usage", "input_tokens", inputTokens, "output_tokens", outputTokens, "total_tokens", totalTokens, "model", c.model)
-		geminiLogger.DebugWithIntention(pkgLogger.IntentionStatistics, "Token utilization", "percent", fmt.Sprintf("%.1f", utilizationPct), "output", outputTokens, "max_output", maxTokens)
-
-		// Warn if we're approaching the limit
-		if utilizationPct > 90 {
-			geminiLogger.Warn("Very high token usage - potential truncation risk!", "percent", fmt.Sprintf("%.1f", utilizationPct))
-		} else if utilizationPct > 80 {
-			geminiLogger.Warn("High token usage - approaching limit", "percent", fmt.Sprintf("%.1f", utilizationPct))
-		}
-	}
+	c.recordUsage(resp.UsageMetadata)
 
 	if len(resp.Candidates) == 0 {
 		return nil, fmt.Errorf("no response from Gemini")
@@ -219,8 +205,9 @@ func (c *GeminiClient) Chat(ctx context.Context, messages []message.Message, ena
 	// Extract text content from response
 	responseText := resp.Text()
 	if responseText == "" {
-		return nil, fmt.Errorf("empty response from Gemini")
+		return nil, c.emptyResponseError(resp.Candidates[0].FinishReason)
 	}
+	c.warnIfTruncated(resp.Candidates[0].FinishReason)
 
 	return message.NewChatMessage(message.MessageTypeAssistant, responseText), nil
 }
@@ -245,68 +232,42 @@ func (c *GeminiClient) isThinkingCapable() bool {
 // chatWithStreaming handles streaming generation with progressive thinking display
 // The handleTools parameter controls whether to process function calls or treat them as regular text
 func (c *GeminiClient) chatWithStreaming(ctx context.Context, contents []*genai.Content, config *genai.GenerateContentConfig, showThinking bool, handleTools bool, enableThinking bool, thinkingChan chan<- string) (message.Message, error) {
-	// Create streaming generator
-	stream := c.client.Models.GenerateContentStream(ctx, c.model, contents, config)
-
-	var responseText strings.Builder
-	var thinkingText strings.Builder
-	var toolCallParts []*genai.Part // Collect multiple tool calls
-
-	// Process streaming responses using the iter.Seq2 pattern
-	for resp, err := range stream {
-		if err != nil {
-			return nil, fmt.Errorf("Gemini streaming error: %w", err)
-		}
-
-		// Handle content candidates
-		if len(resp.Candidates) > 0 && resp.Candidates[0].Content != nil {
-			for _, part := range resp.Candidates[0].Content.Parts {
-				// Handle function calls if tool handling is enabled
-				if handleTools && part.FunctionCall != nil {
-					// Collect tool calls (with their thought signatures) for later processing
-					toolCallParts = append(toolCallParts, part)
-					continue
-				}
-
-				if part.Text == "" {
-					continue
-				}
-
-				// Thought summaries are thinking, not part of the answer
-				if part.Thought {
-					if showThinking && enableThinking && thinkingChan != nil {
-						message.SendThinkingContent(thinkingChan, part.Text)
-					}
-					thinkingText.WriteString(part.Text)
-					continue
-				}
-
-				responseText.WriteString(part.Text)
-			}
-		}
+	if !(showThinking && enableThinking) {
+		thinkingChan = nil // thinking is collected but not shown
 	}
+	open := func() iter.Seq2[*genai.GenerateContentResponse, error] {
+		return c.client.Models.GenerateContentStream(ctx, c.model, contents, config)
+	}
+	res, err := streamWithRetry(ctx, open, handleTools, thinkingChan)
 
-	// Signal end of thinking if we accumulated thinking content
-	if thinkingText.Len() > 0 && enableThinking && thinkingChan != nil {
+	// Signal end of thinking if any was shown
+	if res != nil && res.emitted && thinkingChan != nil {
 		message.EndThinking(thinkingChan)
 	}
+	if err != nil {
+		return nil, fmt.Errorf("Gemini streaming error: %w", err)
+	}
+
+	c.recordUsage(res.usage)
 
 	// Check if we have tool calls to return (only when tool handling is enabled)
-	if handleTools && len(toolCallParts) > 0 {
-		return toolCallsFromParts(toolCallParts), nil
+	if len(res.toolCallParts) > 0 {
+		c.warnIfTruncated(res.finishReason)
+		return toolCallsFromParts(res.toolCallParts), nil
 	}
 
-	finalText := responseText.String()
+	finalText := res.text.String()
 	if finalText == "" {
-		return nil, fmt.Errorf("empty response from Gemini streaming")
+		return nil, c.emptyResponseError(res.finishReason)
 	}
+	c.warnIfTruncated(res.finishReason)
 
 	// If we have thinking content, create message with thinking
-	if thinkingText.Len() > 0 {
+	if res.thinking.Len() > 0 {
 		return message.NewChatMessageWithThinking(
 			message.MessageTypeAssistant,
 			finalText,
-			thinkingText.String(),
+			res.thinking.String(),
 		), nil
 	}
 
@@ -330,6 +291,7 @@ func (c *GeminiClient) IsToolCapable() bool {
 
 // ChatWithToolChoice implements ToolCallingLLM interface with tool manager integration
 func (c *GeminiClient) ChatWithToolChoice(ctx context.Context, messages []message.Message, toolChoice domain.ToolChoice, enableThinking bool, thinkingChan chan<- string) (message.Message, error) {
+	c.lastUsage = message.TokenUsage{}
 	geminiContents, systemInstruction := convertMessagesToGemini(messages)
 
 	// Prepare configuration
@@ -369,35 +331,7 @@ func (c *GeminiClient) ChatWithToolChoice(ctx context.Context, messages []messag
 		return nil, fmt.Errorf("Gemini API call failed: %w", err)
 	}
 
-	// Debug: Log token usage from Gemini API response
-	if resp.UsageMetadata != nil {
-		maxTokens := c.maxTokens
-		inputTokens := resp.UsageMetadata.PromptTokenCount
-		outputTokens := resp.UsageMetadata.CandidatesTokenCount
-		totalTokens := resp.UsageMetadata.TotalTokenCount
-		utilizationPct := float64(outputTokens) / float64(maxTokens) * 100
-
-		fmt.Printf("DEBUG: Gemini API Usage - Input: %d tokens, Output: %d tokens, Total: %d tokens, Model: %s\n",
-			inputTokens, outputTokens, totalTokens, c.model)
-		fmt.Printf("DEBUG: Token Utilization - %.1f%% of max output tokens (%d/%d)\n",
-			utilizationPct, outputTokens, maxTokens)
-
-		// Warn if we're approaching the limit
-		if utilizationPct > 90 {
-			fmt.Printf("⚠️  WARNING: Very high token usage (%.1f%%) - potential truncation risk!\n", utilizationPct)
-		} else if utilizationPct > 80 {
-			fmt.Printf("⚠️  WARNING: High token usage (%.1f%%) - approaching limit\n", utilizationPct)
-		}
-	}
-
-	// Capture token usage if available
-	if resp.UsageMetadata != nil {
-		c.lastUsage = message.TokenUsage{
-			InputTokens:  int(resp.UsageMetadata.PromptTokenCount),
-			OutputTokens: int(resp.UsageMetadata.CandidatesTokenCount),
-			TotalTokens:  int(resp.UsageMetadata.TotalTokenCount),
-		}
-	}
+	c.recordUsage(resp.UsageMetadata)
 
 	if len(resp.Candidates) == 0 {
 		return nil, fmt.Errorf("no response from Gemini")
@@ -413,8 +347,9 @@ func (c *GeminiClient) ChatWithToolChoice(ctx context.Context, messages []messag
 	// Extract text content from response
 	responseText := resp.Text()
 	if responseText == "" {
-		return nil, fmt.Errorf("empty response from Gemini")
+		return nil, c.emptyResponseError(resp.Candidates[0].FinishReason)
 	}
+	c.warnIfTruncated(resp.Candidates[0].FinishReason)
 
 	return message.NewChatMessage(message.MessageTypeAssistant, responseText), nil
 }

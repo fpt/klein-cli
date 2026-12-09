@@ -65,3 +65,57 @@ func TestExtractImagesFromMCPResultOrderAndPointers(t *testing.T) {
 		t.Error("nil result should give no images")
 	}
 }
+
+// Every text item reaches the model, not only the first.
+func TestMCPToolHandlerJoinsAllText(t *testing.T) {
+	client := &fakeMCPClient{result: &mcpapi.CallToolResult{Content: []mcpapi.Content{
+		mcpapi.NewTextContent("first"),
+		mcpapi.NewImageContent("AAAA", "image/png"),
+		mcpapi.NewTextContent("second"),
+	}}}
+	res, err := NewMCPToolAdapter(mcpapi.Tool{Name: "t"}, "s", client).Handler()(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Text != "first\nsecond" {
+		t.Errorf("text = %q, want both parts", res.Text)
+	}
+	if len(res.Images) != 1 {
+		t.Errorf("images = %v", res.Images)
+	}
+}
+
+// A failed call comes back as an error result, with its message when it has one.
+func TestMCPToolHandlerIsError(t *testing.T) {
+	for _, tc := range []struct {
+		content []mcpapi.Content
+		want    string
+	}{
+		{[]mcpapi.Content{mcpapi.NewTextContent("file not found")}, "file not found"},
+		{nil, "tool execution failed"},
+	} {
+		client := &fakeMCPClient{result: &mcpapi.CallToolResult{IsError: true, Content: tc.content}}
+		res, err := NewMCPToolAdapter(mcpapi.Tool{Name: "t"}, "s", client).Handler()(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Error != tc.want || res.Text != "" {
+			t.Errorf("result = %+v, want Error %q", res, tc.want)
+		}
+	}
+}
+
+// An error result keeps its images: a screenshot of the failure is evidence.
+func TestMCPToolHandlerIsErrorKeepsImages(t *testing.T) {
+	client := &fakeMCPClient{result: &mcpapi.CallToolResult{IsError: true, Content: []mcpapi.Content{
+		mcpapi.NewTextContent("element not found"),
+		mcpapi.NewImageContent("AAAA", "image/png"),
+	}}}
+	res, err := NewMCPToolAdapter(mcpapi.Tool{Name: "t"}, "s", client).Handler()(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Error != "element not found" || len(res.Images) != 1 || res.Images[0] != "AAAA" {
+		t.Errorf("result = %+v, want the error and its image", res)
+	}
+}

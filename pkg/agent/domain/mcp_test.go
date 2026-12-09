@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/fpt/klein-cli/pkg/message"
 	mcpapi "github.com/mark3labs/mcp-go/mcp"
 )
 
@@ -145,5 +146,28 @@ func TestMCPToolAdapterRequiresApproval(t *testing.T) {
 		if got := a.RequiresApproval(); got != tc.want {
 			t.Errorf("%s: RequiresApproval = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// A nested property schema reaches the clients whole; one using $ref (which
+// would dangle outside the tool's root schema) falls back to type+description.
+func TestMCPToolAdapterArgumentsKeepFullSchema(t *testing.T) {
+	tool := mcpapi.Tool{Name: "t", InputSchema: mcpapi.ToolInputSchema{
+		Type: "object",
+		Properties: map[string]any{
+			"tags": map[string]any{"type": "array", "description": "labels", "items": map[string]any{"type": "string"}},
+			"opts": map[string]any{"type": "object", "properties": map[string]any{"x": map[string]any{"$ref": "#/$defs/X"}}},
+		},
+	}}
+	byName := map[string]message.ToolArgument{}
+	for _, a := range NewMCPToolAdapter(tool, "s", nil).Arguments() {
+		byName[string(a.Name)] = a
+	}
+	items, _ := byName["tags"].Properties["items"].(map[string]any)
+	if items["type"] != "string" {
+		t.Errorf("tags items lost: %v", byName["tags"].Properties)
+	}
+	if byName["opts"].Properties != nil || byName["opts"].Type != "object" {
+		t.Errorf("a $ref schema should fall back to the reduced form: %+v", byName["opts"])
 	}
 }

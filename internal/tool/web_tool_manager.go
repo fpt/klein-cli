@@ -64,8 +64,8 @@ func (m *WebToolManager) registerWebTools() {
 	m.RegisterTool("WebSearch", "Search the web (stub). Not implemented in this build. Provide URLs or use WebFetch with a concrete link.",
 		[]message.ToolArgument{
 			{Name: "query", Description: "Search query", Required: true, Type: "string"},
-			{Name: "allowed_domains", Description: "Only include results from these domains", Required: false, Type: "array"},
-			{Name: "blocked_domains", Description: "Exclude results from these domains", Required: false, Type: "array"},
+			{Name: "allowed_domains", Description: "Only include results from these domains", Required: false, Type: "array", Properties: map[string]any{"items": map[string]any{"type": "string"}}},
+			{Name: "blocked_domains", Description: "Exclude results from these domains", Required: false, Type: "array", Properties: map[string]any{"items": map[string]any{"type": "string"}}},
 		},
 		m.handleWebSearchStub)
 }

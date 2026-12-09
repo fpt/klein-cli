@@ -4,7 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"slices"
-	"strings"
+	"time"
 
 	"google.golang.org/genai"
 
@@ -50,115 +50,73 @@ func convertToolArgsToJSON(args message.ToolArgumentValues) string {
 	return string(jsonBytes)
 }
 
-// convertToolsToGemini converts domain tools to Gemini function format using tool manager's schema
+// convertToolsToGemini declares the tools to Gemini, each with its parameters
+// as JSON Schema (parametersJsonSchema). The OpenAPI-subset Schema type that
+// `parameters` takes loses detail klein has — nested objects, item schemas,
+// enums, bounds from an MCP server's input schema — so the schema is sent as
+// built, not converted. Declarations are in name order so the request prefix
+// is the same from turn to turn.
 func convertToolsToGemini(tools map[message.ToolName]message.Tool) []*genai.Tool {
 	if len(tools) == 0 {
 		return nil
 	}
-
-	var geminiTools []*genai.Tool
-
-	// Group all functions under a single Tool
-	var functionDeclarations []*genai.FunctionDeclaration
-
-	for _, tool := range tools {
-		// Create properties from tool arguments using the same schema logic as OpenAI
-		properties := make(map[string]*genai.Schema)
-		var required []string
-
-		for _, arg := range tool.Arguments() {
-			// Convert tool argument to Gemini schema using JSON schema conversion
-			schema := convertArgumentToGeminiSchema(arg)
-			properties[string(arg.Name)] = schema
-
-			if arg.Required {
-				required = append(required, string(arg.Name))
-			}
-		}
-
-		// Create Gemini function declaration
-		functionDecl := &genai.FunctionDeclaration{
-			Name:        string(tool.Name()),
-			Description: tool.Description().String(),
-			Parameters: &genai.Schema{
-				Type:       genai.TypeObject,
-				Properties: properties,
-				Required:   required,
-			},
-		}
-
-		functionDeclarations = append(functionDeclarations, functionDecl)
+	names := make([]message.ToolName, 0, len(tools))
+	for name := range tools {
+		names = append(names, name)
 	}
+	slices.Sort(names)
 
-	// Create a single tool with all function declarations
-	if len(functionDeclarations) > 0 {
-		geminiTool := &genai.Tool{
-			FunctionDeclarations: functionDeclarations,
-		}
-		geminiTools = append(geminiTools, geminiTool)
+	decls := make([]*genai.FunctionDeclaration, 0, len(names))
+	for _, name := range names {
+		tool := tools[name]
+		decls = append(decls, &genai.FunctionDeclaration{
+			Name:                 string(tool.Name()),
+			Description:          tool.Description().String(),
+			ParametersJsonSchema: toolParametersSchema(tool),
+		})
 	}
-
-	return geminiTools
+	return []*genai.Tool{{FunctionDeclarations: decls}}
 }
 
-// convertArgumentToGeminiSchema converts a ToolArgument to Gemini schema format
-func convertArgumentToGeminiSchema(arg message.ToolArgument) *genai.Schema {
-	schema := &genai.Schema{
-		Description: arg.Description.String(),
-	}
-
-	// Map types to Gemini schema types
-	switch arg.Type {
-	case "string":
-		schema.Type = genai.TypeString
-	case "number":
-		schema.Type = genai.TypeNumber
-	case "integer":
-		schema.Type = genai.TypeInteger
-	case "boolean":
-		schema.Type = genai.TypeBoolean
-	case "array":
-		schema.Type = genai.TypeArray
-		// Try to infer array item schema from description
-		if itemSchema := inferGeminiArrayItemSchema(arg.Description.String()); itemSchema != nil {
-			schema.Items = itemSchema
+// toolParametersSchema builds the JSON Schema object for a tool's arguments.
+func toolParametersSchema(tool message.Tool) map[string]any {
+	properties := make(map[string]any)
+	required := []string{}
+	for _, arg := range tool.Arguments() {
+		properties[string(arg.Name)] = argumentSchema(arg)
+		if arg.Required {
+			required = append(required, string(arg.Name))
 		}
-	case "object":
-		schema.Type = genai.TypeObject
-	default:
-		// Default to string for unknown types
-		schema.Type = genai.TypeString
 	}
-
+	schema := map[string]any{"type": "object", "properties": properties}
+	if len(required) > 0 {
+		schema["required"] = required
+	}
 	return schema
 }
 
-// inferGeminiArrayItemSchema attempts to infer array item schema for Gemini format
-func inferGeminiArrayItemSchema(desc string) *genai.Schema {
-	lowerDesc := strings.ToLower(desc)
+// jsonSchemaTypes are the JSON Schema types an argument may declare.
+var jsonSchemaTypes = map[string]bool{
+	"string": true, "number": true, "integer": true, "boolean": true, "array": true, "object": true,
+}
 
-	// String array
-	if strings.Contains(lowerDesc, "string") || strings.Contains(lowerDesc, "text") {
-		return &genai.Schema{Type: genai.TypeString}
+// argumentSchema is one argument's schema: its type and description, with any
+// schema the tool declared (items, nested properties, enum, …) laid over them.
+// Nothing is inferred from the description: an array that declares no items
+// is sent as an array of anything, which is what it is.
+func argumentSchema(arg message.ToolArgument) map[string]any {
+	typ := arg.Type
+	if !jsonSchemaTypes[typ] {
+		typ = "string"
 	}
-
-	// Number array
-	if strings.Contains(lowerDesc, "number") || strings.Contains(lowerDesc, "numeric") {
-		return &genai.Schema{Type: genai.TypeNumber}
+	schema := map[string]any{"type": typ}
+	if d := arg.Description.String(); d != "" {
+		schema["description"] = d
 	}
-
-	// Integer array
-	if strings.Contains(lowerDesc, "integer") {
-		return &genai.Schema{Type: genai.TypeInteger}
+	for k, v := range arg.Properties {
+		schema[k] = v
 	}
-
-	// Boolean array
-	if strings.Contains(lowerDesc, "boolean") || strings.Contains(lowerDesc, "bool") {
-		return &genai.Schema{Type: genai.TypeBoolean}
-	}
-
-	// Default to object for complex arrays
-	return &genai.Schema{Type: genai.TypeObject}
+	return schema
 }
 
 // convertToolChoiceToGemini converts domain ToolChoice to Gemini ToolConfig with native FunctionCallingConfig
@@ -200,12 +158,25 @@ const thoughtSignatureKey = "gemini_thought_signature"
 // https://ai.google.dev/gemini-api/docs/thought-signatures
 var skipThoughtSignature = []byte("skip_thought_signature_validator")
 
+// functionCallIDKey is the message metadata key holding the id Gemini gave a
+// function call. It is echoed on the call and on its functionResponse, which
+// is how the API pairs a result with its call when one turn calls the same
+// function more than once — by name alone those results are ambiguous.
+const functionCallIDKey = "gemini_function_call_id"
+
 // newToolCallFromPart builds a tool call message from a functionCall part,
-// keeping its thought signature so it can be echoed back on the next request.
+// keeping its thought signature so it can be echoed back on the next request,
+// and its id, which also becomes the message's id.
 func newToolCallFromPart(part *genai.Part) *message.ToolCallMessage {
 	fc := part.FunctionCall
 	args := convertGeminiArgsToToolArgs(convertToolArgsToJSON(fc.Args))
-	call := message.NewToolCallMessage(message.ToolName(fc.Name), args)
+	var call *message.ToolCallMessage
+	if fc.ID != "" {
+		call = message.NewToolCallMessageWithID(fc.ID, message.ToolName(fc.Name), args, time.Now())
+		call.SetMetadata(functionCallIDKey, fc.ID)
+	} else {
+		call = message.NewToolCallMessage(message.ToolName(fc.Name), args)
+	}
 	if len(part.ThoughtSignature) > 0 {
 		call.SetMetadata(thoughtSignatureKey, base64.StdEncoding.EncodeToString(part.ThoughtSignature))
 	}
@@ -239,6 +210,7 @@ func convertMessagesToGemini(messages []message.Message) ([]*genai.Content, *gen
 	var contents []*genai.Content
 	var systemInstruction *genai.Content
 	callNames := make(map[string]string) // tool call ID → function name, for responses
+	geminiIDs := make(map[string]string) // tool call ID → Gemini's function call id, when it gave one
 
 	for _, msg := range messages {
 		switch msg.Type() {
@@ -256,11 +228,14 @@ func convertMessagesToGemini(messages []message.Message) ([]*genai.Content, *gen
 		case message.MessageTypeToolCall:
 			if call, ok := msg.(*message.ToolCallMessage); ok {
 				callNames[call.ID()] = string(call.ToolName())
+				if id, ok := call.Metadata()[functionCallIDKey].(string); ok {
+					geminiIDs[call.ID()] = id
+				}
 				contents = appendFunctionPart(contents, genai.RoleModel, functionCallPart(call))
 			}
 
 		case message.MessageTypeToolResult:
-			contents = appendFunctionPart(contents, genai.RoleUser, functionResponsePart(msg, callNames[msg.ID()]))
+			contents = appendFunctionPart(contents, genai.RoleUser, functionResponsePart(msg, callNames[msg.ID()], geminiIDs[msg.ID()]))
 
 		case message.MessageTypeToolCallBatch:
 			// Skip batch containers; individual calls/results are already in the transcript
@@ -275,6 +250,9 @@ func convertMessagesToGemini(messages []message.Message) ([]*genai.Content, *gen
 // functionCallPart converts a tool call, restoring its thought signature.
 func functionCallPart(call *message.ToolCallMessage) *genai.Part {
 	part := genai.NewPartFromFunctionCall(string(call.ToolName()), call.ToolArguments())
+	if id, ok := call.Metadata()[functionCallIDKey].(string); ok {
+		part.FunctionCall.ID = id
+	}
 	if sig, ok := call.Metadata()[thoughtSignatureKey].(string); ok {
 		if decoded, err := base64.StdEncoding.DecodeString(sig); err == nil {
 			part.ThoughtSignature = decoded
@@ -284,12 +262,15 @@ func functionCallPart(call *message.ToolCallMessage) *genai.Part {
 }
 
 // functionResponsePart converts a tool result, forwarding a tool error as such.
-func functionResponsePart(msg message.Message, name string) *genai.Part {
+// id is the function call's Gemini id, empty when it had none.
+func functionResponsePart(msg message.Message, name, id string) *genai.Part {
 	response := map[string]any{"output": msg.Content()}
 	if result, ok := msg.(*message.ToolResultMessage); ok && result.Error != "" {
 		response = map[string]any{"error": result.Error}
 	}
-	return genai.NewPartFromFunctionResponse(name, response)
+	part := genai.NewPartFromFunctionResponse(name, response)
+	part.FunctionResponse.ID = id
+	return part
 }
 
 // isFunctionTurn reports whether content holds functionCall/functionResponse parts.

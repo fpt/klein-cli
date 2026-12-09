@@ -118,7 +118,7 @@ func (m *TaskToolManager) registerTools() {
 		[]message.ToolArgument{
 			{Name: "subject", Description: "Short title (one line)", Required: true, Type: "string"},
 			{Name: "description", Description: "Detailed context or acceptance criteria", Required: false, Type: "string"},
-			{Name: "blocked_by", Description: "Array of task IDs that must complete before this one", Required: false, Type: "array"},
+			{Name: "blocked_by", Description: "Array of task IDs that must complete before this one", Required: false, Type: "array", Properties: map[string]any{"items": map[string]any{"type": "string"}}},
 		},
 		m.handleCreate)
 
@@ -129,8 +129,8 @@ func (m *TaskToolManager) registerTools() {
 			{Name: "status", Description: "New status: pending | in_progress | completed | deleted", Required: false, Type: "string"},
 			{Name: "subject", Description: "Updated title", Required: false, Type: "string"},
 			{Name: "description", Description: "Updated description", Required: false, Type: "string"},
-			{Name: "add_blocked_by", Description: "Task IDs to add as blockers", Required: false, Type: "array"},
-			{Name: "add_blocks", Description: "Task IDs that this task now blocks", Required: false, Type: "array"},
+			{Name: "add_blocked_by", Description: "Task IDs to add as blockers", Required: false, Type: "array", Properties: map[string]any{"items": map[string]any{"type": "string"}}},
+			{Name: "add_blocks", Description: "Task IDs that this task now blocks", Required: false, Type: "array", Properties: map[string]any{"items": map[string]any{"type": "string"}}},
 		},
 		m.handleUpdate)
 

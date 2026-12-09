@@ -161,7 +161,7 @@ func (m *FileSystemToolManager) registerFileSystemTools() {
 	m.RegisterTool("LS", "List directory contents with optional ignore globs",
 		[]message.ToolArgument{
 			{Name: "path", Description: "Directory path to list", Required: true, Type: "string"},
-			{Name: "ignore", Description: "Array of glob patterns to ignore", Required: false, Type: "array"},
+			{Name: "ignore", Description: "Array of glob patterns to ignore", Required: false, Type: "array", Properties: map[string]any{"items": map[string]any{"type": "string"}}},
 		},
 		m.handleLS)
 

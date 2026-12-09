@@ -186,6 +186,21 @@ func (m *TodoToolManager) registerTodoTools() {
 				Description: "Array of todo items with content, status, priority, and id",
 				Required:    true,
 				Type:        "array",
+				// Declared rather than left to each client to infer from the
+				// description: Anthropic guessed this shape from the word
+				// "todo", Gemini guessed a bare object.
+				Properties: map[string]any{
+					"items": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"id":       map[string]any{"type": "string", "description": "Unique identifier for the todo item"},
+							"content":  map[string]any{"type": "string", "description": "The task description"},
+							"status":   map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "completed"}},
+							"priority": map[string]any{"type": "string", "enum": []string{"high", "medium", "low"}},
+						},
+						"required": []string{"id", "content", "status", "priority"},
+					},
+				},
 			},
 		},
 		m.handleTodoWrite)

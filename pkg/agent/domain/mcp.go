@@ -247,6 +247,7 @@ func (a *MCPToolAdapter) Arguments() []message.ToolArgument {
 				Description: message.ToolDescription(getSchemaDescription(propSchema)),
 				Type:        getSchemaType(propSchema),
 				Required:    isRequired(propName, a.mcpTool.InputSchema.Required),
+				Properties:  fullPropertySchema(propSchema),
 			}
 			args = append(args, arg)
 		}
@@ -294,6 +295,39 @@ func (a *MCPToolAdapter) Handler() func(ctx context.Context, args message.ToolAr
 }
 
 // Helper functions for schema conversion
+
+// fullPropertySchema returns a property's whole schema — items, nested
+// properties, enum, bounds — for the clients to send as-is, instead of the
+// bare type and description they would otherwise rebuild it from. Nil when
+// the schema refers into the tool's root ($ref → #/$defs/...): taken out of
+// that root the reference would dangle, so such a property keeps the reduced
+// form.
+func fullPropertySchema(schema any) map[string]any {
+	m, ok := schema.(map[string]any)
+	if !ok || len(m) == 0 || containsRef(m) {
+		return nil
+	}
+	return m
+}
+
+// containsRef reports whether a JSON Schema fragment uses $ref anywhere.
+func containsRef(v any) bool {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, child := range t {
+			if k == "$ref" || containsRef(child) {
+				return true
+			}
+		}
+	case []any:
+		for _, child := range t {
+			if containsRef(child) {
+				return true
+			}
+		}
+	}
+	return false
+}
 func getSchemaDescription(schema interface{}) string {
 	if schemaMap, ok := schema.(map[string]interface{}); ok {
 		if desc, ok := schemaMap["description"].(string); ok {

@@ -54,13 +54,13 @@ func isValidOpenAIModel(model string) bool {
 	})
 }
 
-// modelsWithNoneEffort accept reasoning effort "none" (probed against the API).
-// It is an allowlist rather than a denylist so that a model not probed yet —
-// the newer gpt-6.1/6.2 models, or any name passed through unlisted — gets
-// "none" raised to "low", which every gpt-6 model accepts, instead of a request
-// the API may reject. No adopted model accepts "minimal"; every probed one
-// accepts low through max.
-var modelsWithNoneEffort = []string{ModelLuna, ModelSol}
+// modelsWithNoneEffort accept reasoning effort "none" (probed against the API,
+// 2026-12-09; astra, 6.1-sol, 6.2-astra and 6.2-sol reject it). It is an
+// allowlist rather than a denylist so that a model not probed — any name
+// passed through unlisted — gets "none" raised to "low", which every gpt-6
+// model accepts, instead of a request the API may reject. No listed model
+// accepts "minimal"; every one accepts low through max.
+var modelsWithNoneEffort = []string{ModelLuna, ModelSol, ModelTerra61}
 
 // supportedEffort clamps effort to a level model accepts, moving up rather
 // than failing the request: minimal becomes none, and none becomes low where

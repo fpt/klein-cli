@@ -958,7 +958,9 @@ one anywhere else in klein is not.
 - `gpt-6-sol`
 - `gpt-6-astra` (no `none` effort; mapped to `low`)
 - `gpt-6.1-sol` (no `none` effort; mapped to `low`)
-- `gpt-6.1-terra`, `gpt-6.2-astra`, `gpt-6.2-sol` (effort levels not probed yet; `none` mapped to `low`)
+- `gpt-6.1-terra`
+- `gpt-6.2-astra`, `gpt-6.2-sol` (no `none` effort; mapped to `low`)
+- No model accepts `minimal` (mapped to `none`, then as above); all accept `low` through `max`
 - Any other name is passed through unchanged (with a warning), so an unknown model
   fails at the API instead of silently running `gpt-6-luna`
 

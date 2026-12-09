@@ -44,9 +44,10 @@ func TestSupportedEffort(t *testing.T) {
 		{ModelSol61 + "-2026-10-01", shared.ReasoningEffortNone, shared.ReasoningEffortLow},
 		{ModelLuna, shared.ReasoningEffortMax, shared.ReasoningEffortMax},
 		{ModelSol + "-2026-10-01", shared.ReasoningEffortNone, shared.ReasoningEffortNone},
-		// Not probed (newer or unlisted): none is raised to low, the safe side.
+		{ModelTerra61, shared.ReasoningEffortNone, shared.ReasoningEffortNone},
 		{ModelSol62, shared.ReasoningEffortNone, shared.ReasoningEffortLow},
-		{ModelTerra61, shared.ReasoningEffortNone, shared.ReasoningEffortLow},
+		{ModelAstra62, shared.ReasoningEffortNone, shared.ReasoningEffortLow},
+		// Unlisted: none is raised to low, the safe side.
 		{"unknown-model", shared.ReasoningEffortNone, shared.ReasoningEffortLow},
 		{ModelSol62, shared.ReasoningEffortHigh, shared.ReasoningEffortHigh},
 	}

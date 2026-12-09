@@ -82,7 +82,6 @@ Avoid fetching `github.com` HTML pages with `WebFetch` — they are noisy. Use M
 
 1. Parse the URL or request to identify owner, repo, and the specific resource (file, issue, PR, run).
 2. Pick the best tool from the table above; fall back down the list if unavailable.
-3. For multi-step tasks (e.g. "find all open issues labelled bug and summarise"), use `TodoWrite` to track steps.
-4. Synthesise findings into a concise answer; cite the source URL or command used.
+3. Synthesise findings into a concise answer; cite the source URL or command used.
 
 $ARGUMENTS

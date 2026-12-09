@@ -2,23 +2,51 @@ package tool
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
-	"os"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/fpt/klein-cli/internal/config"
 	"github.com/fpt/klein-cli/internal/repository"
-	"github.com/fpt/klein-cli/pkg/agent/domain"
 	"github.com/fpt/klein-cli/pkg/message"
 )
 
 // Type alias for convenience
 type TaskItem = repository.TaskItem
 
-// TaskToolManager provides task management with dependency tracking.
+// argTypeArray is the JSON Schema type of the list arguments.
+const argTypeArray = "array"
+
+// stringItems declares an array argument's items as strings (task IDs).
+func stringItems() map[string]any {
+	return map[string]any{schemaItems: map[string]any{argType: argTypeString}}
+}
+
+// schemaItems is the JSON Schema keyword for an array's element schema.
+const schemaItems = "items"
+
+// TaskToolNames is the task-tracking tool family. The model is offered both
+// or neither: loading one through ToolSearch loads the other (see
+// DeferredToolManager.AddFamily), so a keyword search that matches one does
+// not leave it able to create tasks it cannot update.
+var TaskToolNames = []string{"TaskCreate", "TaskUpdate"}
+
+// maxSituationTasks caps the list rendered into the situation message, and
+// completedShown is how many completed tasks are listed by name before the
+// rest collapse into a count. The list is sent on every iteration, so its
+// size is a per-request cost.
+const (
+	maxSituationTasks = 20
+	completedShown    = 3
+)
+
+// TaskToolManager provides session-scoped task tracking with dependency links.
+//
+// The model writes the list through TaskCreate/TaskUpdate; it never reads it
+// back with a tool. klein renders the current list into the situation message
+// on every iteration (SituationState), so the list stays in front of the
+// model — accurate, one copy, and unaffected by compaction — without a read
+// call. See doc/task_management_design.md.
 type TaskToolManager struct {
 	tools          map[message.ToolName]message.Tool
 	taskRepository repository.TaskRepository
@@ -35,25 +63,32 @@ func NewTaskToolManagerWithRepository(repo repository.TaskRepository) *TaskToolM
 	return m
 }
 
-// NewTaskToolManager creates a TaskToolManager backed by a file in the project directory.
-func NewTaskToolManager(projectPath string) *TaskToolManager {
-	userConfig, err := config.DefaultUserConfig()
-	if err != nil {
-		logger.Error("Failed to create user config directory", "error", err)
-		os.Exit(1)
-	}
-	taskFilePath, err := userConfig.GetProjectTaskFile(projectPath)
-	if err != nil {
-		logger.Error("Failed to get project task file", "error", err)
-		os.Exit(1)
-	}
-	repo := repository.NewFileTaskRepository(taskFilePath)
-	return NewTaskToolManagerWithRepository(repo)
-}
-
 // NewInMemoryTaskToolManager creates a TaskToolManager backed by in-memory storage.
 func NewInMemoryTaskToolManager() *TaskToolManager {
 	return NewTaskToolManagerWithRepository(repository.NewInMemoryTaskRepository())
+}
+
+// SessionTaskFile is where a session's task list is kept: beside the session
+// file, so the list belongs to the session. A fresh session starts with none,
+// and --continue resumes the list along with the conversation.
+func SessionTaskFile(sessionFile string) string {
+	return sessionFile + ".tasks.json"
+}
+
+// UseRepository switches the manager to another store and loads it — the
+// session's own list when the session file becomes known, or another
+// session's on a switch.
+func (m *TaskToolManager) UseRepository(repo repository.TaskRepository) {
+	_ = repo.Load()
+	m.taskRepository = repo
+}
+
+// Reset empties the list (for /clear: a cleared conversation's tasks
+// describe work it no longer remembers).
+func (m *TaskToolManager) Reset() {
+	m.taskRepository.SetItems(nil)
+	m.taskRepository.SetUpdated(time.Now().Format(time.RFC3339))
+	_ = m.taskRepository.Save()
 }
 
 // domain.ToolManager interface
@@ -79,15 +114,26 @@ func (m *TaskToolManager) RegisterTool(name message.ToolName, description messag
 	m.tools[name] = &taskTool{name: name, description: description, arguments: arguments, handler: handler}
 }
 
-// GetToolState implements domain.ToolStateProvider.
-func (m *TaskToolManager) GetToolState() string {
-	items := m.taskRepository.GetItems()
+// activeTasks returns the tasks that are not deleted, in creation order.
+func (m *TaskToolManager) activeTasks() []TaskItem {
 	var active []TaskItem
-	for _, it := range items {
+	for _, it := range m.taskRepository.GetItems() {
 		if it.Status != repository.TaskStatusDeleted {
 			active = append(active, it)
 		}
 	}
+	return active
+}
+
+// HasTasks reports whether the list holds any task — which, the list being
+// session-scoped, means this session has opted into task tracking.
+func (m *TaskToolManager) HasTasks() bool {
+	return len(m.activeTasks()) > 0
+}
+
+// Summary is a one-line count for the REPL status line, or "" when empty.
+func (m *TaskToolManager) Summary() string {
+	active := m.activeTasks()
 	if len(active) == 0 {
 		return ""
 	}
@@ -108,43 +154,116 @@ func (m *TaskToolManager) GetToolState() string {
 	return ann
 }
 
-// Compile-time check.
-var _ domain.ToolStateProvider = (*TaskToolManager)(nil)
+// SituationState renders the whole list for the situation message, or ""
+// when it is empty (so a session that never tracked tasks pays nothing):
+//
+//	Tasks (2 of 4 done):
+//	  [x] 1 Read the failing test
+//	  [>] 3 Fix the off-by-one in the pager
+//	  [ ] 4 Add a regression test (blocked by 3)
+//
+// Beyond completedShown completed tasks, the oldest collapse into a count;
+// beyond maxSituationTasks lines the rest are counted, not listed.
+func (m *TaskToolManager) SituationState() string {
+	active := m.activeTasks()
+	if len(active) == 0 {
+		return ""
+	}
+	done := 0
+	for _, it := range active {
+		if it.Status == repository.TaskStatusCompleted {
+			done++
+		}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Tasks (%d of %d done):", done, len(active))
+	hidden := done - completedShown // oldest completed tasks to collapse
+	if hidden > 0 {
+		fmt.Fprintf(&b, "\n  [x] %d earlier tasks completed", hidden)
+	}
+	lines, omitted := 0, 0
+	for _, it := range active {
+		if it.Status == repository.TaskStatusCompleted && hidden > 0 {
+			hidden--
+			continue
+		}
+		if lines == maxSituationTasks {
+			omitted++
+			continue
+		}
+		b.WriteString("\n  " + taskLine(it))
+		lines++
+	}
+	if omitted > 0 {
+		fmt.Fprintf(&b, "\n  … %d more not shown", omitted)
+	}
+	b.WriteString("\nUpdate with TaskUpdate as work progresses; there is no need to re-read the list.")
+	return b.String()
+}
 
-// registerTools registers all task tools.
+// ListDisplay renders the list for the user (the REPL's task view), or "".
+func (m *TaskToolManager) ListDisplay() string {
+	active := m.activeTasks()
+	if len(active) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Tasks (%d):", len(active))
+	for _, it := range active {
+		b.WriteString("\n  " + taskLine(it))
+	}
+	return b.String()
+}
+
+// taskLine is one task: a status mark, its id, subject and open blockers.
+func taskLine(it TaskItem) string {
+	mark := "[ ]"
+	switch it.Status {
+	case repository.TaskStatusCompleted:
+		mark = "[x]"
+	case repository.TaskStatusInProgress:
+		mark = "[>]"
+	}
+	line := fmt.Sprintf("%s %s %s", mark, it.ID, it.Subject)
+	if len(it.BlockedBy) > 0 && it.Status != repository.TaskStatusCompleted {
+		line += " (blocked by " + strings.Join(it.BlockedBy, ", ") + ")"
+	}
+	return line
+}
+
+// registerTools registers the task tools: two writers. Reading the list back
+// is klein's job (SituationState), not a tool call.
 func (m *TaskToolManager) registerTools() {
 	m.RegisterTool("TaskCreate",
-		"Create a new task. Returns the new task ID. Use for tracking multi-step work items with optional dependency links.",
+		"Add a task to this session's task list and return its ID. Use for multi-step work "+
+			"worth tracking; the current list is shown to you on every step, so you never need to read it back.",
 		[]message.ToolArgument{
 			{Name: "subject", Description: "Short title (one line)", Required: true, Type: "string"},
 			{Name: "description", Description: "Detailed context or acceptance criteria", Required: false, Type: "string"},
-			{Name: "blocked_by", Description: "Array of task IDs that must complete before this one", Required: false, Type: "array", Properties: map[string]any{"items": map[string]any{"type": "string"}}},
+			{
+				Name: "blocked_by", Description: "IDs of tasks that must complete before this one", Required: false,
+				Type: argTypeArray, Properties: stringItems(),
+			},
 		},
 		m.handleCreate)
 
 	m.RegisterTool("TaskUpdate",
-		"Update an existing task's status, subject, description, or dependency links.",
+		"Update a task's status (pending | in_progress | completed | deleted), subject, description, or dependency links.",
 		[]message.ToolArgument{
 			{Name: "id", Description: "Task ID to update", Required: true, Type: "string"},
 			{Name: "status", Description: "New status: pending | in_progress | completed | deleted", Required: false, Type: "string"},
 			{Name: "subject", Description: "Updated title", Required: false, Type: "string"},
 			{Name: "description", Description: "Updated description", Required: false, Type: "string"},
-			{Name: "add_blocked_by", Description: "Task IDs to add as blockers", Required: false, Type: "array", Properties: map[string]any{"items": map[string]any{"type": "string"}}},
-			{Name: "add_blocks", Description: "Task IDs that this task now blocks", Required: false, Type: "array", Properties: map[string]any{"items": map[string]any{"type": "string"}}},
+			{
+				Name: "add_blocked_by", Description: "Task IDs to add as blockers", Required: false,
+				Type: argTypeArray, Properties: stringItems(),
+			},
+			{
+				Name: "add_blocks", Description: "Task IDs that this task now blocks", Required: false,
+				Type: argTypeArray, Properties: stringItems(),
+			},
 		},
 		m.handleUpdate)
-
-	m.RegisterTool("TaskList",
-		"List all active (non-deleted) tasks with their status and dependency summary.",
-		[]message.ToolArgument{},
-		m.handleList)
-
-	m.RegisterTool("TaskGet",
-		"Get full details of a single task including description and dependency graph.",
-		[]message.ToolArgument{
-			{Name: "id", Description: "Task ID", Required: true, Type: "string"},
-		},
-		m.handleGet)
 }
 
 // --- handlers ---
@@ -167,7 +286,7 @@ func (m *TaskToolManager) handleCreate(ctx context.Context, args message.ToolArg
 	}
 
 	now := time.Now().Format(time.RFC3339)
-	id := newID()
+	id := nextID(items)
 	task := TaskItem{
 		ID:          id,
 		Subject:     subject,
@@ -272,68 +391,6 @@ func (m *TaskToolManager) handleUpdate(ctx context.Context, args message.ToolArg
 	return message.NewToolResultText(fmt.Sprintf("PASS Updated task #%s (%s)", id, task.Status)), nil
 }
 
-func (m *TaskToolManager) handleList(_ context.Context, _ message.ToolArgumentValues) (message.ToolResult, error) {
-	items := m.taskRepository.GetItems()
-	var active []TaskItem
-	for _, it := range items {
-		if it.Status != repository.TaskStatusDeleted {
-			active = append(active, it)
-		}
-	}
-	if len(active) == 0 {
-		return message.NewToolResultText("No tasks."), nil
-	}
-
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "Tasks (%d):\n", len(active))
-	for _, it := range active {
-		// Pad status field to 12 chars for alignment: "[in_progress]" is 13, "[pending]" is 9
-		statusField := fmt.Sprintf("[%s]", it.Status)
-		line := fmt.Sprintf("  %-13s #%s: %s", statusField, it.ID, it.Subject)
-		var deps []string
-		if len(it.BlockedBy) > 0 {
-			deps = append(deps, "blocked by: "+strings.Join(it.BlockedBy, ", "))
-		}
-		if len(it.Blocks) > 0 {
-			deps = append(deps, "blocks: "+strings.Join(it.Blocks, ", "))
-		}
-		if len(deps) > 0 {
-			line += " (" + strings.Join(deps, "; ") + ")"
-		}
-		sb.WriteString(line + "\n")
-	}
-	return message.NewToolResultText(sb.String()), nil
-}
-
-func (m *TaskToolManager) handleGet(_ context.Context, args message.ToolArgumentValues) (message.ToolResult, error) {
-	id, _ := args["id"].(string)
-	if id == "" {
-		return message.NewToolResultError("id is required"), nil
-	}
-	items := m.taskRepository.GetItems()
-	idx := findIndex(items, id)
-	if idx < 0 {
-		return message.NewToolResultError(fmt.Sprintf("task %q not found", id)), nil
-	}
-	it := items[idx]
-	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("Task #%s\n", it.ID))
-	sb.WriteString(fmt.Sprintf("Subject:     %s\n", it.Subject))
-	sb.WriteString(fmt.Sprintf("Status:      %s\n", it.Status))
-	if it.Description != "" {
-		sb.WriteString(fmt.Sprintf("Description: %s\n", it.Description))
-	}
-	if len(it.BlockedBy) > 0 {
-		sb.WriteString(fmt.Sprintf("Blocked by:  %s\n", strings.Join(it.BlockedBy, ", ")))
-	}
-	if len(it.Blocks) > 0 {
-		sb.WriteString(fmt.Sprintf("Blocks:      %s\n", strings.Join(it.Blocks, ", ")))
-	}
-	sb.WriteString(fmt.Sprintf("Created:     %s\n", it.Created))
-	sb.WriteString(fmt.Sprintf("Updated:     %s\n", it.Updated))
-	return message.NewToolResultText(sb.String()), nil
-}
-
 // --- helpers ---
 
 // validateTransition enforces the allowed status transitions:
@@ -375,10 +432,16 @@ func checkBlockers(items []TaskItem, task TaskItem) error {
 	return nil
 }
 
-func newID() string {
-	b := make([]byte, 4)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
+// nextID numbers tasks 1, 2, 3, … within the list: short to write, easy to
+// refer to, and unique because the list is the session's alone.
+func nextID(items []TaskItem) string {
+	highest := 0
+	for _, it := range items {
+		if n, err := strconv.Atoi(it.ID); err == nil && n > highest {
+			highest = n
+		}
+	}
+	return strconv.Itoa(highest + 1)
 }
 
 func indexByID(items []TaskItem) map[string]int {

@@ -521,6 +521,7 @@ func executeCommand(ctx context.Context, a *app.Agent, userInput string, skillNa
 	app.WriteResponseHeader(w, model, false)
 	fmt.Fprintln(w, response.Content())
 	printTokenUsage(a.GetLLMClient())
+	printRunUsage(a)
 }
 
 func executeMultiTurnFile(ctx context.Context, a *app.Agent, filePath string, skillName string) {
@@ -561,6 +562,7 @@ func executeMultiTurnFile(ctx context.Context, a *app.Agent, filePath string, sk
 		fmt.Fprintln(w, response.Content())
 		fmt.Fprintf(w, "%s\n\n", strings.Repeat("-", 60))
 		printTokenUsage(a.GetLLMClient())
+		printRunUsage(a)
 	}
 
 	fmt.Println("All turns completed.")
@@ -615,6 +617,18 @@ func printTokenUsage(llm domain.LLM) {
 	}
 	fmt.Fprintf(os.Stderr, "[usage] input=%d output=%d total=%d cached=%d cache_creation=%d\n",
 		usage.InputTokens, usage.OutputTokens, usage.TotalTokens, usage.CachedTokens, usage.CacheCreationTokens)
+}
+
+// printRunUsage prints a [run-usage] line to stderr: the whole run's tokens,
+// summed over every LLM call, where [usage] shows only the last call.
+// Format: [run-usage] calls=N input=N output=N total=N cached=N
+func printRunUsage(a *app.Agent) {
+	usage, calls := a.LastRunUsage()
+	if calls == 0 {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "[run-usage] calls=%d input=%d output=%d total=%d cached=%d\n",
+		calls, usage.InputTokens, usage.OutputTokens, usage.TotalTokens, usage.CachedTokens)
 }
 
 // loadPluginsFromFlags loads plugins specified via --plugin-marketplace and

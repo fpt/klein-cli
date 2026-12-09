@@ -2,6 +2,9 @@ package tool
 
 import (
 	"context"
+	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -55,7 +58,7 @@ func TestTaskCreate_WithDescription(t *testing.T) {
 		t.Errorf("expected PASS, got: %s", out)
 	}
 	// Verify stored
-	listOut := callTask(t, m, "TaskList", message.ToolArgumentValues{})
+	listOut := m.ListDisplay()
 	if !strings.Contains(listOut, "Add tests") {
 		t.Errorf("task not listed: %s", listOut)
 	}
@@ -83,7 +86,10 @@ func TestTaskCreate_BlockedBy(t *testing.T) {
 	}
 
 	// Blocker should have Blocks populated via reverse link
-	listOut := callTask(t, m, "TaskList", message.ToolArgumentValues{})
+	if blocks := taskByID(t, m, blockerID).Blocks; len(blocks) != 1 {
+		t.Errorf("reverse link missing on blocker: %v", blocks)
+	}
+	listOut := m.ListDisplay()
 	if !strings.Contains(listOut, "blocked by") {
 		t.Errorf("blocked_by not reflected in list: %s", listOut)
 	}
@@ -113,9 +119,8 @@ func TestTaskUpdate_Status(t *testing.T) {
 		t.Errorf("expected PASS, got: %s", upd)
 	}
 
-	get := callTask(t, m, "TaskGet", message.ToolArgumentValues{"id": id})
-	if !strings.Contains(get, "in_progress") {
-		t.Errorf("status not updated: %s", get)
+	if got := taskByID(t, m, id).Status; got != "in_progress" {
+		t.Errorf("status not updated: %s", got)
 	}
 }
 
@@ -198,9 +203,8 @@ func TestTaskUpdate_AddBlockedBy(t *testing.T) {
 		"add_blocked_by": []interface{}{idA},
 	})
 
-	get := callTask(t, m, "TaskGet", message.ToolArgumentValues{"id": idB})
-	if !strings.Contains(get, idA) {
-		t.Errorf("blocked_by not set: %s", get)
+	if !slices.Contains(taskByID(t, m, idB).BlockedBy, idA) {
+		t.Errorf("blocked_by not set: %+v", taskByID(t, m, idB))
 	}
 }
 
@@ -217,106 +221,152 @@ func TestTaskUpdate_NotFound(t *testing.T) {
 
 func TestTaskList_Empty(t *testing.T) {
 	m := newTestTaskManager()
-	out := callTask(t, m, "TaskList", message.ToolArgumentValues{})
-	if !strings.Contains(out, "No tasks") {
+	if out := m.ListDisplay(); out != "" {
 		t.Errorf("expected empty list, got: %s", out)
+	}
+	if s := m.SituationState(); s != "" {
+		t.Errorf("an empty list must add nothing to the situation message, got: %q", s)
 	}
 }
 
 func TestTaskList_HidesDeleted(t *testing.T) {
 	m := newTestTaskManager()
-	out := callTask(t, m, "TaskCreate", message.ToolArgumentValues{"subject": "Visible"})
-	id := extractID(t, out)
-	callTask(t, m, "TaskCreate", message.ToolArgumentValues{"subject": "ToDelete"})
+	callTask(t, m, "TaskCreate", message.ToolArgumentValues{"subject": "Visible"})
 	outD := callTask(t, m, "TaskCreate", message.ToolArgumentValues{"subject": "ToDelete2"})
 	idD := extractID(t, outD)
 
 	callTask(t, m, "TaskUpdate", message.ToolArgumentValues{"id": idD, "status": "deleted"})
 
-	list := callTask(t, m, "TaskList", message.ToolArgumentValues{})
-	if strings.Contains(list, "ToDelete2") {
-		t.Errorf("deleted task should be hidden: %s", list)
-	}
-	if !strings.Contains(list, "Visible") {
-		t.Errorf("visible task missing: %s", list)
-	}
-	_ = id
-}
-
-func TestTaskList_ShowsBlocksDeps(t *testing.T) {
-	m := newTestTaskManager()
-	outA := callTask(t, m, "TaskCreate", message.ToolArgumentValues{"subject": "A"})
-	idA := extractID(t, outA)
-	callTask(t, m, "TaskCreate", message.ToolArgumentValues{
-		"subject":    "B",
-		"blocked_by": []interface{}{idA},
-	})
-
-	list := callTask(t, m, "TaskList", message.ToolArgumentValues{})
-	if !strings.Contains(list, "blocks:") {
-		t.Errorf("expected 'blocks:' in list for A, got: %s", list)
-	}
-	if !strings.Contains(list, "blocked by:") {
-		t.Errorf("expected 'blocked by:' in list for B, got: %s", list)
+	for name, list := range map[string]string{"display": m.ListDisplay(), "situation": m.SituationState()} {
+		if strings.Contains(list, "ToDelete2") {
+			t.Errorf("%s: deleted task should be hidden: %s", name, list)
+		}
+		if !strings.Contains(list, "Visible") {
+			t.Errorf("%s: visible task missing: %s", name, list)
+		}
 	}
 }
 
-func TestTaskGet_FullDetail(t *testing.T) {
+func TestTaskCreate_StoresDescription(t *testing.T) {
+	t.Parallel()
 	m := newTestTaskManager()
-	callTask(t, m, "TaskCreate", message.ToolArgumentValues{
+	out := callTask(t, m, "TaskCreate", message.ToolArgumentValues{
 		"subject":     "Full detail",
 		"description": "Some details here",
 	})
-	// List to get the ID
-	list := callTask(t, m, "TaskList", message.ToolArgumentValues{})
-	parts := strings.Split(list, "#")
-	if len(parts) < 2 {
-		t.Fatalf("could not parse list: %s", list)
-	}
-	id := strings.SplitN(parts[1], ":", 2)[0]
-
-	get := callTask(t, m, "TaskGet", message.ToolArgumentValues{"id": id})
-	if !strings.Contains(get, "Full detail") {
-		t.Errorf("subject missing: %s", get)
-	}
-	if !strings.Contains(get, "Some details here") {
-		t.Errorf("description missing: %s", get)
+	it := taskByID(t, m, extractID(t, out))
+	if it.Subject != "Full detail" || it.Description != "Some details here" {
+		t.Errorf("stored task = %+v", it)
 	}
 }
 
-func TestTaskGet_NotFound(t *testing.T) {
+// IDs are 1, 2, 3, … — short, and unique within the session's list.
+func TestTaskIDsAreSequential(t *testing.T) {
+	t.Parallel()
 	m := newTestTaskManager()
-	out := callTask(t, m, "TaskGet", message.ToolArgumentValues{"id": "missing"})
-	if !strings.Contains(out, "not found") {
-		t.Errorf("expected not found, got: %s", out)
+	for want := 1; want <= 3; want++ {
+		out := callTask(t, m, "TaskCreate", message.ToolArgumentValues{"subject": "t"})
+		if got := extractID(t, out); got != strconv.Itoa(want) {
+			t.Errorf("id = %s, want %d", got, want)
+		}
 	}
 }
 
-func TestGetToolState_Empty(t *testing.T) {
+// The situation message shows the whole list with status marks and open
+// blockers — the form the design specifies.
+func TestSituationStateRendersList(t *testing.T) {
+	t.Parallel()
 	m := newTestTaskManager()
-	if s := m.GetToolState(); s != "" {
-		t.Errorf("expected empty state for no tasks, got: %q", s)
+	for _, subj := range []string{"Read the failing test", "Reproduce locally", "Fix the pager", "Add a regression test"} {
+		callTask(t, m, "TaskCreate", message.ToolArgumentValues{"subject": subj})
+	}
+	callTask(t, m, "TaskUpdate", message.ToolArgumentValues{"id": "4", "add_blocked_by": []any{"3"}})
+	for _, id := range []string{"1", "2"} {
+		callTask(t, m, "TaskUpdate", message.ToolArgumentValues{"id": id, "status": "in_progress"})
+		callTask(t, m, "TaskUpdate", message.ToolArgumentValues{"id": id, "status": "completed"})
+	}
+	callTask(t, m, "TaskUpdate", message.ToolArgumentValues{"id": "3", "status": "in_progress"})
+
+	got := m.SituationState()
+	for _, want := range []string{
+		"Tasks (2 of 4 done):",
+		"[x] 1 Read the failing test",
+		"[x] 2 Reproduce locally",
+		"[>] 3 Fix the pager",
+		"[ ] 4 Add a regression test (blocked by 3)",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("situation state missing %q:\n%s", want, got)
+		}
 	}
 }
 
-func TestGetToolState_Summary(t *testing.T) {
+// Past a few completed tasks the oldest collapse into a count, and past the
+// cap the rest are counted rather than listed, so the per-request cost stays
+// bounded.
+func TestSituationStateIsBounded(t *testing.T) {
+	t.Parallel()
+	m := newTestTaskManager()
+	for i := 1; i <= 30; i++ {
+		callTask(t, m, "TaskCreate", message.ToolArgumentValues{"subject": fmt.Sprintf("task-%02d", i)})
+	}
+	for i := 1; i <= 6; i++ {
+		id := strconv.Itoa(i)
+		callTask(t, m, "TaskUpdate", message.ToolArgumentValues{"id": id, "status": "in_progress"})
+		callTask(t, m, "TaskUpdate", message.ToolArgumentValues{"id": id, "status": "completed"})
+	}
+	got := m.SituationState()
+	if !strings.Contains(got, "3 earlier tasks completed") {
+		t.Errorf("completed tasks not collapsed:\n%s", got)
+	}
+	if strings.Contains(got, "task-01") || !strings.Contains(got, "task-04") {
+		t.Errorf("wrong completed tasks shown:\n%s", got)
+	}
+	lines := strings.Count(got, "\n  [ ]") + strings.Count(got, "\n  [x] task") + strings.Count(got, "\n  [x] 4")
+	if lines > maxSituationTasks {
+		t.Errorf("rendered %d task lines, cap is %d", lines, maxSituationTasks)
+	}
+	if !strings.Contains(got, "more not shown") {
+		t.Errorf("overflow not counted:\n%s", got)
+	}
+}
+
+// Reset empties the list (used by /clear).
+func TestTaskReset(t *testing.T) {
+	t.Parallel()
+	m := newTestTaskManager()
+	callTask(t, m, "TaskCreate", message.ToolArgumentValues{"subject": "A"})
+	m.Reset()
+	if m.HasTasks() {
+		t.Error("list not empty after Reset")
+	}
+}
+
+func TestSummary_Empty(t *testing.T) {
+	t.Parallel()
+	m := newTestTaskManager()
+	if s := m.Summary(); s != "" {
+		t.Errorf("expected empty summary for no tasks, got: %q", s)
+	}
+}
+
+func TestSummary_Counts(t *testing.T) {
+	t.Parallel()
 	m := newTestTaskManager()
 	callTask(t, m, "TaskCreate", message.ToolArgumentValues{"subject": "A"})
 	callTask(t, m, "TaskCreate", message.ToolArgumentValues{"subject": "B"})
 
-	s := m.GetToolState()
-	if !strings.Contains(s, "2 tasks") {
-		t.Errorf("expected 2 tasks in state, got: %q", s)
-	}
-	if !strings.Contains(s, "pending") {
-		t.Errorf("expected pending in state, got: %q", s)
+	s := m.Summary()
+	if !strings.Contains(s, "2 tasks") || !strings.Contains(s, "pending") {
+		t.Errorf("summary = %q", s)
 	}
 }
 
+// Only the two writers are offered; reading the list is klein's job.
 func TestTaskToolMetadata(t *testing.T) {
 	m := newTestTaskManager()
 	tools := m.GetTools()
-	for _, name := range []message.ToolName{"TaskCreate", "TaskUpdate", "TaskList", "TaskGet"} {
+	for _, name := range []message.ToolName{"TaskCreate", "TaskUpdate"} {
 		tool, ok := tools[name]
 		if !ok {
 			t.Errorf("tool %q not registered", name)
@@ -329,14 +379,31 @@ func TestTaskToolMetadata(t *testing.T) {
 			t.Errorf("empty description for %q", name)
 		}
 	}
+	for _, name := range []message.ToolName{"TaskList", "TaskGet"} {
+		if _, ok := tools[name]; ok {
+			t.Errorf("%s should no longer be offered", name)
+		}
+	}
 }
 
-// extractID parses "#<id>:" from a task_create PASS response.
+// taskByID returns the stored task with id.
+func taskByID(t *testing.T, m *TaskToolManager, id string) TaskItem {
+	t.Helper()
+	for _, it := range m.taskRepository.GetItems() {
+		if it.ID == id {
+			return it
+		}
+	}
+	t.Fatalf("task %s not found", id)
+	return TaskItem{}
+}
+
+// extractID parses "#<id>:" or "#<id> " from a TaskCreate/TaskUpdate PASS response.
 func extractID(t *testing.T, out string) string {
 	t.Helper()
 	parts := strings.Split(out, "#")
 	if len(parts) < 2 {
 		t.Fatalf("could not parse id from: %s", out)
 	}
-	return strings.SplitN(parts[1], ":", 2)[0]
+	return strings.Fields(strings.SplitN(parts[1], ":", 2)[0])[0]
 }

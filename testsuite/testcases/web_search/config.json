@@ -1,4 +1,4 @@
 {
   "skill": "respond",
-  "allowed_tools": ["WebFetch", "WebFetchBlock", "WebSearch", "TodoWrite"]
+  "allowed_tools": ["WebFetch", "WebFetchBlock", "WebSearch", "TaskCreate", "TaskUpdate"]
 }

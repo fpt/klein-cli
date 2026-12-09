@@ -1,4 +1,4 @@
 {
   "skill": "respond",
-  "allowed_tools": ["TodoWrite"]
+  "allowed_tools": ["TaskCreate", "TaskUpdate"]
 }

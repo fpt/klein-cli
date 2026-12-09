@@ -1,6 +1,10 @@
 # Task management design
 
-Status: proposal. Nothing described under "Design" is implemented yet.
+Status: implemented, with the default flipped to `deferred` and `TodoWrite`
+retired in one step (Rollout steps 1, 2, 4 and 5). The measurement (step 3)
+was run afterwards rather than before; see the PR that implemented this.
+Not done: offering the family to app-server backends under `preload`
+(§6) — they are offered no task tools in any mode.
 
 ## Summary
 

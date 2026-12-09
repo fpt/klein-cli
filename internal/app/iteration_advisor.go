@@ -20,6 +20,7 @@ type IterationAdvisor struct {
 	toolState    domain.ToolStateProvider // optional; nil if no state tracking needed
 	routingHint  string                   // injected once at iteration 0 by SkillsRouter
 	deferredHint string                   // ToolSearch catalog; injected once at iteration 0
+	taskState    func() string            // the run's own task list, rendered; nil = none
 }
 
 // NewIterationAdvisor creates a new IterationAdvisor.
@@ -40,6 +41,15 @@ func (a *IterationAdvisor) WithRoutingHint(hint string) *IterationAdvisor {
 // injected into the situation message on iteration 0 only.
 func (a *IterationAdvisor) WithDeferredHint(hint string) *IterationAdvisor {
 	a.deferredHint = hint
+	return a
+}
+
+// WithTaskState attaches the run's task list. It is rendered on every
+// iteration, so the model sees the current list without reading it back, and
+// a session with no list (render returns "") pays nothing. Each run passes its
+// own: a subagent's list is not its parent's.
+func (a *IterationAdvisor) WithTaskState(render func() string) *IterationAdvisor {
+	a.taskState = render
 	return a
 }
 
@@ -70,6 +80,11 @@ func (a *IterationAdvisor) InjectMessage(state domain.State, curIter, iterLimit 
 	// tool descriptions, so Anthropic can cache the stable tool list.
 	if a.toolState != nil {
 		if s := a.toolState.GetToolState(); s != "" {
+			messages = append(messages, s)
+		}
+	}
+	if a.taskState != nil {
+		if s := a.taskState(); s != "" {
 			messages = append(messages, s)
 		}
 	}

@@ -120,16 +120,16 @@ $HOME/.klein/
 ├── projects/                    # Project-specific data
 │   └── {project-name-hash}/    # Each project gets its own directory
 │       ├── project_info.txt   # Original project path and metadata
-│       ├── todos.json         # Project-specific todo list
 │       ├── tool_results/      # Tool results too large to keep inline (readable by the agent)
 │       │   └── {tool-use-id}.txt
 │       └── sessions/          # One file per interactive run (see --continue)
-│           └── YYYYMMDDTHHMMSS.ffffff.json
+│           ├── YYYYMMDDTHHMMSS.ffffff.json
+│           └── YYYYMMDDTHHMMSS.ffffff.json.tasks.json   # that session's task list
 └── config.json                 # User preferences (future use)
 ```
 
 **Key Features:**
-- **Project Isolation**: Each project gets its own todo list, session data, and storage (interactive mode only)
+- **Project Isolation**: Each project gets its own session data and storage (interactive mode only); a task list belongs to its session
 - **Fresh-by-Default Sessions**: Each interactive run starts a new session and writes its own file; `klein --continue` (`-c`) resumes the most recently used one (like Claude Code)
 - **Safe Directory Names**: Project paths are converted to safe directory names with hash suffixes
 - **Mode-Based Persistence**: Interactive mode uses persistent storage, one-shot mode uses in-memory only
@@ -148,12 +148,12 @@ Projects are stored in directories using the pattern: `{project-basename}-{path-
 - Creates and uses project directories in `$HOME/.klein/projects/`
 - Starts a **fresh** conversation each run; `--continue`/`-c` resumes the most recent one
 - Every run persists to its own file, so starting fresh never overwrites earlier history
-- Maintains persistent todo lists per project
+- Keeps each session's task list beside its session file
 
 **One-Shot Mode (`klein "your request"`):**
 - Uses in-memory storage only - no project directories created
 - No conversation history persistence
-- Todo lists work but are not saved to disk
+- Task lists work but are not saved to disk
 
 **File Mode (`klein -f prompts.txt`):**
 - Similar to one-shot mode - no persistence
@@ -175,7 +175,7 @@ This is a Go-based skill-driven coding agent that uses SKILL.md-configured skill
 - `internal/tool/` - Tool management with security features:
   - `composite_tool_manager.go` - Combines multiple tool managers
   - `filesystem_tool_manager.go` - Secure filesystem tools with read→write semantics
-  - `todo_tool_manager.go` - Todo management tools
+  - `task_tool_manager.go` - Task tracking (`TaskCreate`/`TaskUpdate`); opt-in, list shown via the situation message
   - `web_tool_manager.go` - Web research and fetching tools
 - `internal/skill/` - Skill definitions and loading:
   - `skills/*/SKILL.md` - Built-in skill definitions (YAML frontmatter + markdown)
@@ -241,7 +241,7 @@ This is a Go-based skill-driven coding agent that uses SKILL.md-configured skill
 - `skill.Skill` - SKILL.md-based skill definition with allowed-tools, description, and prompt content
 - `tool.CompositeToolManager` - Combines multiple specialized tool managers
 - `tool.FileSystemToolManager` - Secure filesystem tools with read→write semantics and allowlist/blacklist
-- `tool.TodoToolManager` - Todo management with persistent and in-memory variants
+- `tool.TaskToolManager` - Session-scoped task list; rendered into the situation message, never read back by a tool
 - `tool.WebToolManager` - Web research and content fetching tools
 - `react.ReAct` - Core ReAct implementation with thinking channel support
 - `client.ClientWithTool` - Auto-detecting wrapper for native vs text-based tool calling
@@ -301,7 +301,11 @@ loaded set is rendered into the `Task` tool's description by `Agent.AgentCatalog
 which is how the model discovers what it can delegate to.
 
 **Universal + Filtered Tool Architecture:**
-- **Universal Tools**: Always available (todos, filesystem, bash, grep) via composite manager
+- **Universal Tools**: Always available (filesystem, bash, grep) via composite manager
+- **Task Tracking**: Opt-in (`tools.task_tracking`, default `deferred`): `TaskCreate`/`TaskUpdate`
+  sit in the ToolSearch catalog and load together; once a session has a list, klein renders it
+  into the situation message every iteration (ephemeral, cache-friendly, survives compaction).
+  The list is session-scoped; subagents keep their own. See `doc/task_management_design.md`
 - **Tool Filtering**: Available tools filtered per skill via `allowed-tools` field
 - **Security-First Design**: Read→write semantics, directory allowlists, file blacklists
 - **Tool Composition**: All tool managers composed at construction, filtered at invoke time per skill
@@ -432,7 +436,7 @@ channel_id   = "456"
 
 **Claw Skill (`internal/skill/skills/claw/SKILL.md`):**
 - Messaging-optimized assistant with memory awareness
-- Allowed tools: Read, Write, Edit, LS, Glob, Grep, Bash, TodoWrite, WebFetch, WebSearch
+- Allowed tools: Read, Write, Edit, LS, Glob, Grep, Bash, WebFetch, WebSearch
 - Guidelines: concise responses (<2000 chars), proactive memory updates, daily notes
 - `user-invocable: false` — only used by the gateway, not directly by CLI users
 
@@ -531,7 +535,6 @@ NOTE: Thinking is not a capability. It's a behavior of model.
 **Available Tools:**
 
 **Universal Tools (always available):**
-- **Todo Management**: Create, update, delete, and manage project todos
 - **Secure Filesystem**: Read, write, edit files with read→write semantics and security controls
   - `Read` - Read file contents (with timestamp tracking)
   - `Write` - Write content to files (requires prior read, validates timestamps)

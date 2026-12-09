@@ -837,3 +837,37 @@ func TestSplitOfferedManagers_UnionMatchesOfferedManagers(t *testing.T) {
 		t.Errorf("the split lost or gained a tool:\nunion=%v\nsplit=%v", union, split)
 	}
 }
+
+var (
+	_ agentserver.RichDynamicTools = toolHost{}
+	_ agentserver.RichDynamicTools = splitToolHost{}
+	_ agentserver.RichDynamicTools = approvingTools{}
+)
+
+// imageToolManager answers every call with text and one image.
+type imageToolManager struct{ *stubToolManager }
+
+func (imageToolManager) CallTool(context.Context, message.ToolName, message.ToolArgumentValues) (message.ToolResult, error) {
+	return message.NewToolResultWithImages("shot", []string{"iVBORw0KGgo"}), nil
+}
+
+// An image a klein tool returns survives every wrapper on its way to the
+// backend: the host, the split router, and the approval gate.
+func TestToolHostKeepsImagesThroughWrappers(t *testing.T) {
+	t.Parallel()
+	tm := imageToolManager{newStubToolManager("android_observe")}
+	hosts := map[string]agentserver.DynamicTools{
+		"host":     newToolHost(tm),
+		"split":    newSplitToolHost(tool.NewCompositeToolManager(), tm),
+		"approval": withApproval(newToolHost(tm), recordingApprover(func(agentserver.ApprovalRequest) bool { return true })),
+	}
+	for name, h := range hosts {
+		out, err := agentserver.CallOutput(t.Context(), h, "android_observe", nil)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if out.Text != "shot" || len(out.Images) != 1 || out.Images[0].Data != "iVBORw0KGgo" {
+			t.Errorf("%s: output = %+v", name, out)
+		}
+	}
+}

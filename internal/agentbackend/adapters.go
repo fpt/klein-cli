@@ -98,10 +98,19 @@ func (h splitToolHost) Specs() []agentserver.ToolSpec {
 // because its own matching is lenient — gets the tool, and that is the intended
 // contract.
 func (h splitToolHost) Call(ctx context.Context, name string, args map[string]any) (string, error) {
+	return h.route(name).Call(ctx, name, args)
+}
+
+// CallOutput routes like Call, keeping the result's images.
+func (h splitToolHost) CallOutput(ctx context.Context, name string, args map[string]any) (agentserver.ToolOutput, error) {
+	return h.route(name).CallOutput(ctx, name, args)
+}
+
+func (h splitToolHost) route(name string) toolHost {
 	if _, ok := h.advertised.tools.GetTools()[message.ToolName(name)]; ok {
-		return h.advertised.Call(ctx, name, args)
+		return h.advertised
 	}
-	return h.deferred.Call(ctx, name, args)
+	return h.deferred
 }
 
 // isNil reports whether an interface value is nil or holds a nil pointer.
@@ -158,18 +167,27 @@ func (h toolHost) Specs() []agentserver.ToolSpec {
 // carrying an Error string — and the protocol has room for neither distinction:
 // one bit and a message. So both flatten into an error here, which is what the
 // client asks for and what the old code did anyway once it reached the wire.
-//
-// Images on the result are dropped, as they always have been; the dynamic-tool
-// response carries text.
 func (h toolHost) Call(ctx context.Context, name string, args map[string]any) (string, error) {
+	out, err := h.CallOutput(ctx, name, args)
+	return out.Text, err
+}
+
+// CallOutput is Call with the result's images kept — a screenshot from a
+// perception MCP server, say — so the backend's model can see them, as the
+// native loop's does.
+func (h toolHost) CallOutput(ctx context.Context, name string, args map[string]any) (agentserver.ToolOutput, error) {
 	res, err := h.tools.CallTool(ctx, message.ToolName(name), message.ToolArgumentValues(args))
 	if err != nil {
-		return "", fmt.Errorf("calling %s: %w", name, err)
+		return agentserver.ToolOutput{}, fmt.Errorf("calling %s: %w", name, err)
 	}
 	if res.Error != "" {
-		return "", errors.New(res.Error)
+		return agentserver.ToolOutput{}, errors.New(res.Error)
 	}
-	return res.Text, nil
+	out := agentserver.ToolOutput{Text: res.Text}
+	for _, img := range res.Images {
+		out.Images = append(out.Images, agentserver.ToolImage{Data: img})
+	}
+	return out, nil
 }
 
 // eventObserver reports a turn's activity onto klein's event stream, so a

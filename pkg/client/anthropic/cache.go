@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/anthropics/anthropic-sdk-go"
+	"github.com/anthropics/anthropic-sdk-go/packages/param"
 
 	pkgLogger "github.com/fpt/klein-cli/pkg/logger"
 	"github.com/fpt/klein-cli/pkg/message"
@@ -80,14 +81,19 @@ func conversationKey(params *anthropic.MessageNewParams, sessionID string) strin
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
-// applyHistoryCaching turns on caching of the conversation history and, when
-// this conversation has made a request before, cache-miss diagnostics against
-// it.
+// applyHistoryCaching turns on caching of the conversation history and asks
+// for cache-miss diagnostics: against this conversation's previous response
+// when there is one, and with an explicit null on its first request. The null
+// is the opt-in — the API documents it for the first turn — and it is what
+// lets the next request look this response up: without it, the second request
+// of every conversation came back "previous_message_not_found" (#173).
 func (c *AnthropicCore) applyHistoryCaching(params *anthropic.MessageNewParams, sessionID string) {
 	params.CacheControl = anthropic.NewCacheControlEphemeralParam()
+	prevID := param.Null[string]()
 	if prev := c.conversations.previous(conversationKey(params, sessionID)); prev != "" {
-		params.Diagnostics = anthropic.DiagnosticsParam{PreviousMessageID: anthropic.String(prev)}
+		prevID = anthropic.String(prev)
 	}
+	params.Diagnostics = anthropic.DiagnosticsParam{PreviousMessageID: prevID}
 }
 
 // noteResponse records the response as its conversation's latest and logs a
@@ -98,6 +104,14 @@ func (c *AnthropicCore) noteResponse(params *anthropic.MessageNewParams, session
 	reason := acc.Diagnostics.CacheMissReason
 	if !acc.Diagnostics.JSON.CacheMissReason.Valid() || reason.Type == "" {
 		return // no diagnosis asked for, a cache hit, or still pending
+	}
+	switch reason.Type {
+	case "previous_message_not_found", "unavailable":
+		// No comparison was made, so nothing is known about the cache: not a
+		// miss. (A process restart, or a response the API no longer keeps.)
+		anthropicLogger.DebugWithIntention(pkgLogger.IntentionStatistics,
+			"Anthropic cache diagnosis unavailable", "reason", reason.Type, "model", c.model)
+		return
 	}
 	args := []any{"reason", reason.Type, "model", c.model}
 	if r, ok := reason.AsAny().(anthropic.CacheMissMessagesChanged); ok {

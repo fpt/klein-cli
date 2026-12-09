@@ -2,6 +2,7 @@ package anthropic
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/anthropics/anthropic-sdk-go"
@@ -90,5 +91,30 @@ func TestNoteResponseReadsCacheMissReason(t *testing.T) {
 	c.noteResponse(p, "", &m) // must not panic; records the id
 	if c.conversations.previous(conversationKey(p, "")) != "msg_2" {
 		t.Error("response id not recorded")
+	}
+}
+
+// The first request opts in with an explicit null (so the next one can be
+// compared with it); later ones name the previous response.
+func TestDiagnosticsOptInOnFirstRequest(t *testing.T) {
+	t.Parallel()
+	c := &AnthropicCore{model: "m"}
+	p := &anthropic.MessageNewParams{Model: "m", Messages: []anthropic.MessageParam{
+		anthropic.NewUserMessage(anthropic.NewTextBlock("hi"))}}
+	c.applyHistoryCaching(p, "")
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"diagnostics":{"previous_message_id":null}`) {
+		t.Errorf("first request does not opt in: %s", raw)
+	}
+
+	c.noteResponse(p, "", &anthropic.Message{ID: "msg_1"})
+	p2 := &anthropic.MessageNewParams{Model: "m", Messages: p.Messages}
+	c.applyHistoryCaching(p2, "")
+	raw, _ = json.Marshal(p2)
+	if !strings.Contains(string(raw), `"diagnostics":{"previous_message_id":"msg_1"}`) {
+		t.Errorf("second request: %s", raw)
 	}
 }

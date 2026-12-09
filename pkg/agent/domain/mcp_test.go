@@ -119,3 +119,31 @@ func TestMCPToolHandlerIsErrorKeepsImages(t *testing.T) {
 		t.Errorf("result = %+v, want the error and its image", res)
 	}
 }
+
+func TestMCPToolAdapterRequiresApproval(t *testing.T) {
+	yes, no := true, false
+	ann := func(readOnly, destructive *bool) mcpapi.ToolAnnotation {
+		return mcpapi.ToolAnnotation{ReadOnlyHint: readOnly, DestructiveHint: destructive}
+	}
+	cases := []struct {
+		name   string
+		policy string
+		ann    mcpapi.ToolAnnotation
+		want   bool
+	}{
+		{"auto, no annotations: runs as before", MCPApprovalAuto, mcpapi.ToolAnnotation{}, false},
+		{"auto, destructive: asks", MCPApprovalAuto, ann(nil, &yes), true},
+		{"auto, explicitly not destructive", MCPApprovalAuto, ann(nil, &no), false},
+		{"auto, read-only outranks destructive", MCPApprovalAuto, ann(&yes, &yes), false},
+		{"auto, not read-only but destructive", MCPApprovalAuto, ann(&no, &yes), true},
+		{"always asks even for read-only", MCPApprovalAlways, ann(&yes, nil), true},
+		{"never ignores destructive", MCPApprovalNever, ann(nil, &yes), false},
+	}
+	for _, tc := range cases {
+		a := NewMCPToolAdapter(mcpapi.Tool{Name: "t", Annotations: tc.ann}, "s", nil)
+		a.SetApprovalPolicy(tc.policy)
+		if got := a.RequiresApproval(); got != tc.want {
+			t.Errorf("%s: RequiresApproval = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

@@ -71,7 +71,12 @@ func (w *MCPClientWrapper) Start(ctx context.Context) error {
 	// Initialize the client
 	initRequest := mcpapi.InitializeRequest{
 		Params: mcpapi.InitializeParams{
-			ProtocolVersion: "2024-11-05",
+			// The newest revision that still uses the initialize handshake
+			// (2025-11-25). A server on an older one answers with its own and
+			// the client accepts it. Leaving this empty would first probe the
+			// stateless 2026-07-28 core via server/discover, which costs a
+			// timeout against every server that predates it.
+			ProtocolVersion: mcpapi.LATEST_LEGACY_PROTOCOL_VERSION,
 			Capabilities:    mcpapi.ClientCapabilities{
 				// Leave empty for now
 			},

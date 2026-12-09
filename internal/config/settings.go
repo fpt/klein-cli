@@ -188,6 +188,7 @@ type mcpServerSpec struct {
 	AuthorizationToken string               `toml:"authorization_token,omitempty"`
 	Headers            map[string]string    `toml:"headers,omitempty"`
 	AllowedTools       []string             `toml:"allowed_tools,omitempty"`
+	Approval           string               `toml:"approval,omitempty"`
 }
 
 // mcpOAuthSpec is the on-disk [mcp.<name>.oauth] table.
@@ -238,6 +239,15 @@ func oauthSpecFromConfig(c *domain.MCPOAuthConfig) *mcpOAuthSpec {
 	return spec
 }
 
+// normalizeMCPApproval maps the spelled-out default "auto" to the empty
+// MCPApprovalAuto.
+func normalizeMCPApproval(s string) string {
+	if s == "auto" {
+		return domain.MCPApprovalAuto
+	}
+	return s
+}
+
 func (s mcpServerSpec) toConfig(name string) domain.MCPServerConfig {
 	enabled := true
 	if s.Enabled != nil {
@@ -264,6 +274,7 @@ func (s mcpServerSpec) toConfig(name string) domain.MCPServerConfig {
 		Headers:            s.Headers,
 		OAuth:              s.OAuth.toConfig(),
 		AllowedTools:       s.AllowedTools,
+		Approval:           normalizeMCPApproval(s.Approval),
 	}
 }
 
@@ -311,6 +322,7 @@ func specFromConfig(c domain.MCPServerConfig) mcpServerSpec {
 		Headers:            c.Headers,
 		OAuth:              oauthSpecFromConfig(c.OAuth),
 		AllowedTools:       c.AllowedTools,
+		Approval:           c.Approval,
 	}
 	if !c.Enabled { // omit when true (the default); emit only explicit disable
 		disabled := false
@@ -345,6 +357,9 @@ func (m *MCPSettings) UnmarshalTOML(data any) error {
 		var spec mcpServerSpec
 		if err := DecodeBlock(table, &spec); err != nil {
 			return fmt.Errorf("mcp server %q: %w", name, err)
+		}
+		if !domain.ValidMCPApproval(spec.Approval) {
+			return fmt.Errorf("mcp server %q: approval = %q; want \"auto\" (the default), \"always\" or \"never\"", name, spec.Approval)
 		}
 		m.Servers = append(m.Servers, spec.toConfig(name))
 	}

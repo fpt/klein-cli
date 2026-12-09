@@ -397,6 +397,14 @@ func (r *ReAct) runInternal(ctx context.Context) (message.Message, error) {
 				requiresApproval = r.bashCommandRequiresApproval(toolCall)
 			}
 
+			// A tool with its own policy (an MCP tool, from its server's
+			// setting and annotations) decides for itself.
+			if !requiresApproval && r.toolManager != nil {
+				if t, ok := r.toolManager.GetTools()[toolCall.ToolName()].(domain.ApprovalRequirer); ok {
+					requiresApproval = t.RequiresApproval()
+				}
+			}
+
 			if requiresApproval {
 				r.pendingToolCall = toolCall
 				r.status = domain.AgentStatusWaitingForApproval

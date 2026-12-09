@@ -276,6 +276,7 @@ func (m *MCPEnhancedToolManager) loadToolsFromServer(ctx context.Context, server
 
 		// Create tool adapter
 		adapter := domain.NewMCPToolAdapter(mcpTool, serverName, client)
+		adapter.SetApprovalPolicy(config.Approval)
 		tools = append(tools, adapter)
 
 		// Register the tool in the main tool manager

@@ -191,6 +191,7 @@ func (c *OpenAIClient) Chat(ctx context.Context, messages []message.Message, ena
 		Model:      shared.ChatModel(c.model),
 		Truncation: responses.ResponseNewParamsTruncationAuto,
 	}
+	c.applyPromptCache(&params, messages)
 
 	// Add max tokens if specified
 	if c.maxTokens > 0 {
@@ -304,6 +305,7 @@ func (c *OpenAIClient) chatWithStreaming(ctx context.Context, messages []message
 		Model:      shared.ChatModel(c.model),
 		Truncation: responses.ResponseNewParamsTruncationAuto,
 	}
+	c.applyPromptCache(&params, messages)
 
 	// Add max tokens if specified
 	if c.maxTokens > 0 {
@@ -564,10 +566,6 @@ func (c *OpenAIClient) convertMessagesToResponsesInputItems(messages []message.M
 		}
 	}
 
-	// TODO: When Responses API exposes prompt caching controls in openai-go,
-	// we can apply c.cacheOpts (PromptCachingEnabled/PolicyHint/SessionID) to
-	// the appropriate input items or request params here.
-
 	return inputItems
 }
 
@@ -619,6 +617,7 @@ func (c *OpenAIClient) ChatWithToolChoice(ctx context.Context, messages []messag
 		Model:      shared.ChatModel(c.model),
 		Truncation: responses.ResponseNewParamsTruncationAuto,
 	}
+	c.applyPromptCache(&params, messages)
 
 	// Add max tokens if specified
 	if c.maxTokens > 0 {

@@ -350,3 +350,35 @@ func TestMCPServerTOML_NestsTheOAuthTable(t *testing.T) {
 		t.Errorf("round trip lost the oauth block: %+v", oauth)
 	}
 }
+
+func TestMCPSettings_Approval(t *testing.T) {
+	t.Parallel()
+	m := decodeMCP(t, `
+[mcp.a]
+command = "x"
+
+[mcp.b]
+command = "x"
+approval = "auto"
+
+[mcp.c]
+command = "x"
+approval = "always"
+
+[mcp.d]
+command = "x"
+approval = "never"
+`)
+	want := map[string]string{"a": domain.MCPApprovalAuto, "b": domain.MCPApprovalAuto, "c": domain.MCPApprovalAlways, "d": domain.MCPApprovalNever}
+	for _, s := range m.Servers {
+		if s.Approval != want[s.Name] {
+			t.Errorf("%s: approval = %q, want %q", s.Name, s.Approval, want[s.Name])
+		}
+	}
+
+	var s Settings
+	_, err := toml.Decode("[mcp.x]\ncommand = \"x\"\napproval = \"sometimes\"\n", &s)
+	if err == nil || !strings.Contains(err.Error(), "sometimes") {
+		t.Errorf("an unknown approval policy should be rejected by name, got %v", err)
+	}
+}

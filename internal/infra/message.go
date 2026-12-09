@@ -179,12 +179,21 @@ func serializableToMessage(s repository.MessageHistory) message.Message {
 	default:
 		// Create regular chat message - we'll lose some metadata like custom ID and timestamp
 		// but this is better than crashing
-		if s.Thinking != "" {
-			return message.NewChatMessageWithThinking(s.Type, s.Content, s.Thinking)
+		var msg *message.ChatMessage
+		switch {
+		case s.Thinking != "":
+			msg = message.NewChatMessageWithThinking(s.Type, s.Content, s.Thinking)
+		case len(s.Images) > 0:
+			msg = message.NewChatMessageWithImages(s.Type, s.Content, s.Images)
+		default:
+			msg = message.NewChatMessage(s.Type, s.Content)
 		}
-		if len(s.Images) > 0 {
-			return message.NewChatMessageWithImages(s.Type, s.Content, s.Images)
+		// Provider state rides in metadata (an Anthropic thinking signature,
+		// OpenAI reasoning items); without it a resumed session sends the
+		// turn back without what the provider needs to continue from it.
+		for k, v := range s.Metadata {
+			msg.SetMetadata(k, v)
 		}
-		return message.NewChatMessage(s.Type, s.Content)
+		return msg
 	}
 }

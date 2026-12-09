@@ -487,6 +487,9 @@ func (c *OpenAIClient) convertMessagesToResponsesInputItems(messages []message.M
 	var inputItems responses.ResponseInputParam
 
 	for _, msg := range messages {
+		// A turn's reasoning goes back in front of the message it came with.
+		inputItems = append(inputItems, c.reasoningInputItems(msg)...)
+
 		switch msg.Type() {
 		case message.MessageTypeUser:
 			if images := msg.Images(); len(images) > 0 {
@@ -499,7 +502,6 @@ func (c *OpenAIClient) convertMessagesToResponsesInputItems(messages []message.M
 			}
 
 		case message.MessageTypeAssistant:
-			// TODO: Should use ResponseInputItemParamOfOutputMessage and ResponseInputItemParamOfReasoning
 			inputItem := responses.ResponseInputItemParamOfMessage(msg.Content(), responses.EasyInputMessageRoleAssistant)
 			inputItems = append(inputItems, inputItem)
 
@@ -631,6 +633,9 @@ func (c *OpenAIClient) ChatWithToolChoice(ctx context.Context, messages []messag
 		params.Reasoning = shared.ReasoningParam{
 			Effort: c.reasoningEffort,
 		}
+		// Return the reasoning encrypted so it can be carried into the next
+		// request (see reasoning.go).
+		params.Include = append(params.Include, responses.ResponseIncludableReasoningEncryptedContent)
 	}
 
 	// Add tools and tool choice
@@ -854,11 +859,13 @@ func (c *OpenAIClient) messageFromResponse(
 	c.recordUsage(resp)
 
 	toolCalls, itemReasoning := collectOutputItems(resp)
-	switch len(toolCalls) {
-	case 0:
-	case 1:
-		return toolCalls[0], nil
-	default:
+	if len(toolCalls) > 0 {
+		// The reasoning preceded the turn's first call; a batch's calls are
+		// added to the history one by one, so it rides on that one.
+		c.attachReasoning(toolCalls[0], resp)
+		if len(toolCalls) == 1 {
+			return toolCalls[0], nil
+		}
 		return message.NewToolCallBatch(toolCalls), nil
 	}
 
@@ -874,10 +881,14 @@ func (c *OpenAIClient) messageFromResponse(
 	if reasoning == "" {
 		reasoning = itemReasoning
 	}
+	var msg *message.ChatMessage
 	if reasoning != "" {
-		return message.NewChatMessageWithThinking(message.MessageTypeAssistant, text, reasoning), nil
+		msg = message.NewChatMessageWithThinking(message.MessageTypeAssistant, text, reasoning)
+	} else {
+		msg = message.NewChatMessage(message.MessageTypeAssistant, text)
 	}
-	return message.NewChatMessage(message.MessageTypeAssistant, text), nil
+	c.attachReasoning(msg, resp)
+	return msg, nil
 }
 
 // collectOutputItems gathers a response's function calls and the text of its

@@ -2,6 +2,7 @@ package agentserver
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 
 	sdk "github.com/pmenglund/codex-sdk-go"
@@ -136,23 +137,64 @@ func (h *toolHandler) ItemToolCall(
 	args, _ := p.Arguments.(map[string]any)
 	// A failed call is reported to the backend, not returned as an RPC error: the
 	// turn continues, and the backend decides what to do about it.
-	out, err := h.tools.Call(ctx, p.Tool, args)
+	out, err := CallOutput(ctx, h.tools, p.Tool, args)
 	if err != nil {
+		// As text with success=false rather than as errorMessage: a backend that
+		// reads only contentItems (rs-gallium does) would otherwise hand the
+		// model a failure with no reason in it.
 		return toolCallResult(false, err.Error()), nil
 	}
-	return toolCallResult(true, out), nil
+	structuredOK := p.SupportedResultFormat != nil &&
+		*p.SupportedResultFormat == protocol.DynamicToolResultFormatStructuredContent
+	return toolOutputResult(out, structuredOK), nil
 }
 
 func toolCallResult(success bool, text string) *protocol.DynamicToolCallResponse {
-	// A content item is a union keyed on `type`; this is the fixed inputText
-	// variant with its one required field, so the constructor cannot reject it.
+	return &protocol.DynamicToolCallResponse{
+		Success:      success,
+		ContentItems: []protocol.DynamicToolCallOutputContentItem{textItem(text)},
+	}
+}
+
+// toolOutputResult renders a successful call: structured JSON when the backend
+// accepts it, otherwise the text followed by any images.
+func toolOutputResult(out ToolOutput, structuredOK bool) *protocol.DynamicToolCallResponse {
+	if structuredOK && len(out.Structured) > 0 && json.Valid(out.Structured) {
+		return &protocol.DynamicToolCallResponse{Success: true, StructuredContent: out.Structured}
+	}
+	items := []protocol.DynamicToolCallOutputContentItem{textItem(out.Text)}
+	for _, img := range out.Images {
+		if img.Data == "" {
+			continue
+		}
+		items = append(items, imageItem(img))
+	}
+	return &protocol.DynamicToolCallResponse{Success: true, ContentItems: items}
+}
+
+// A content item is a union keyed on `type`. These are the fixed inputText and
+// inputImage variants with their one required field each, so the constructor
+// cannot reject them.
+func textItem(text string) protocol.DynamicToolCallOutputContentItem {
 	item, _ := protocol.NewDynamicToolCallOutputContentItem(
 		map[string]any{keyType: "inputText", keyText: text},
 	)
-	return &protocol.DynamicToolCallResponse{
-		Success:      success,
-		ContentItems: []protocol.DynamicToolCallOutputContentItem{item},
+	return item
+}
+
+func imageItem(img ToolImage) protocol.DynamicToolCallOutputContentItem {
+	mediaType := img.MediaType
+	if mediaType == "" {
+		mediaType = "image/jpeg"
+		if strings.HasPrefix(img.Data, "iVBORw0KGgo") { // PNG signature, base64
+			mediaType = "image/png"
+		}
 	}
+	item, _ := protocol.NewDynamicToolCallOutputContentItem(map[string]any{
+		keyType:    "inputImage",
+		"imageUrl": "data:" + mediaType + ";base64," + img.Data,
+	})
+	return item
 }
 
 // buildDynamicTools renders the offered tools as codex FunctionDynamicTool specs

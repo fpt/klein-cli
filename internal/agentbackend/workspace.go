@@ -153,16 +153,23 @@ type approvingTools struct {
 func (a approvingTools) Specs() []agentserver.ToolSpec { return a.inner.Specs() }
 
 func (a approvingTools) Call(ctx context.Context, name string, args map[string]any) (string, error) {
+	out, err := a.CallOutput(ctx, name, args)
+	return out.Text, err
+}
+
+// CallOutput gates the call like Call and passes the inner result through
+// whole, images included.
+func (a approvingTools) CallOutput(ctx context.Context, name string, args map[string]any) (agentserver.ToolOutput, error) {
 	req, needed := approvalFor(name, args)
 	if needed && !a.approver.Approve(ctx, req) {
 		// An error, not a refusal to answer: the protocol carries one failure bit
 		// and a message, and this message is one the model should act on by
 		// choosing something else rather than retrying the same call.
-		return "", fmt.Errorf("%s was declined by the user", name)
+		return agentserver.ToolOutput{}, fmt.Errorf("%s was declined by the user", name)
 	}
 	// Not wrapped: the host underneath already prefixes the tool name, and a
 	// second prefix would only make the message the model reads longer.
-	return a.inner.Call(ctx, name, args) //nolint:wrapcheck // wrapped one layer down, in toolHost.Call
+	return agentserver.CallOutput(ctx, a.inner, name, args) //nolint:wrapcheck // wrapped one layer down, in toolHost.CallOutput
 }
 
 // approvalFor describes what a tool call is about to do, or reports that it does

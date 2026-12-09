@@ -1,6 +1,9 @@
 package agentserver
 
-import "context"
+import (
+	"context"
+	"encoding/json"
+)
 
 // This file holds the types the app-server client asks its caller to supply.
 //
@@ -88,6 +91,46 @@ type ToolSpec struct {
 type DynamicTools interface {
 	Specs() []ToolSpec
 	Call(ctx context.Context, name string, args map[string]any) (string, error)
+}
+
+// ToolOutput is a tool's result in more than text.
+//
+// Text and Images go back as content items, text first. Structured, when set,
+// is the result as JSON; it is sent as structuredContent in place of the items,
+// but only to a backend that says, per call, that it accepts that format — any
+// other gets the items, so Text should stand on its own.
+type ToolOutput struct {
+	Text       string
+	Images     []ToolImage
+	Structured json.RawMessage
+}
+
+// ToolImage is an image a tool returns, base64-encoded. An empty MediaType is
+// sniffed from the data (PNG, else JPEG).
+type ToolImage struct {
+	MediaType string
+	Data      string
+}
+
+// RichDynamicTools is a DynamicTools whose tools can return images or
+// structured JSON as well as text. It is optional: the client uses CallOutput
+// when the value implements it and Call otherwise, so a caller with only text
+// to return keeps implementing DynamicTools alone.
+type RichDynamicTools interface {
+	DynamicTools
+	CallOutput(ctx context.Context, name string, args map[string]any) (ToolOutput, error)
+}
+
+// CallOutput calls a tool through whichever interface tools implements. It is
+// for wrappers — something that sits in front of a DynamicTools to log, gate,
+// or route calls — so that wrapping a RichDynamicTools does not quietly reduce
+// it to text.
+func CallOutput(ctx context.Context, tools DynamicTools, name string, args map[string]any) (ToolOutput, error) {
+	if rich, ok := tools.(RichDynamicTools); ok {
+		return rich.CallOutput(ctx, name, args)
+	}
+	text, err := tools.Call(ctx, name, args)
+	return ToolOutput{Text: text}, err
 }
 
 // Dialect selects behavior specific to one app-server implementation, for the

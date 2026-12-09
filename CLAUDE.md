@@ -206,7 +206,7 @@ This is a Go-based skill-driven coding agent that uses SKILL.md-configured skill
 - `klein/claw_command.go` - `klein claw` subcommand (embeds the agent server, runs the gateway; `repl` = interactive CLI sharing claw's tools/backend with its own session)
 - `pkg/agentserver/` - Standalone app-server (codex-protocol) client; **imports nothing of klein's**, so other Go programs can use it:
   - `runner.go` - `Runner` driving thread/turn lifecycle over JSON-RPC
-  - `types.go` - the interfaces a caller supplies: `DynamicTools`, `Observer`, `Approver`, `Logger`, `Dialect` (all optional, all nil-tolerant)
+  - `types.go` - the interfaces a caller supplies: `DynamicTools` (optionally `RichDynamicTools`, for images / structured results), `Observer`, `Approver`, `Logger`, `Dialect` (all optional, all nil-tolerant)
   - `transport.go` / `dynamictools.go` - stdio spawn with env control **or** a TCP dial
     (`Config.Address`, for an app-server running on another machine); dynamic-tool
     registration + callbacks, which run locally whichever transport carried them

@@ -327,8 +327,9 @@ func (m *TodoToolManager) handleTodoWrite(ctx context.Context, args message.Tool
 	}
 
 	summary := fmt.Sprintf("Successfully updated todo list with %d items:\n", len(todoItems))
-	summary += fmt.Sprintf("- Status: %d pending, %d in_progress, %d done\n",
-		statusCounts["pending"], statusCounts["in_progress"], statusCounts["done"])
+	// "done" was normalized to "completed" above, so that is the key to count.
+	summary += fmt.Sprintf("- Status: %d pending, %d in_progress, %d completed\n",
+		statusCounts["pending"], statusCounts["in_progress"], statusCounts["completed"])
 	summary += fmt.Sprintf("- Priority: %d high, %d medium, %d low",
 		priorityCounts["high"], priorityCounts["medium"], priorityCounts["low"])
 

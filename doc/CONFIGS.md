@@ -490,6 +490,7 @@ A Claude Code `mcpServers` entry translates key-for-key: the JSON object
 | `type` | string | — | `stdio`, `sse`, or `http`. Inferred from `command`/`url` when omitted — note a bare `url` infers **`sse`**, so a streamable-HTTP server needs `"type": "http"` written out |
 | `enabled` | bool | — | Defaults to **true**; set `false` to keep but disable |
 | `allowed_tools` | array | — | Whitelist of tool names from this server |
+| `approval` | string | — | Which of this server's tools ask before running: `auto` (default) asks for a tool the server annotates `destructiveHint: true` (and not `readOnlyHint: true`); `always` asks for every tool; `never` asks for none. Annotations are the server's own claim, so under `auto` they only add prompts — an unannotated tool runs without one, as before |
 | `authorization_token` | string | — | Sent as `Authorization: Bearer <token>` (http/sse only) |
 | `headers` | object | — | Extra HTTP headers `{ "KEY": "VAL" }`, added verbatim (http/sse only) |
 | `oauth` | table | — | Sub-table turning on the OAuth flow instead of a static token — see [OAuth servers](#oauth-servers) (http/sse only) |
@@ -620,7 +621,8 @@ Permission rules control which tool calls are automatically allowed or blocked, 
 
 ### Interactive approval dialog
 
-When a destructive tool call (`Write`, `Edit`, `MultiEdit`, `Bash`) requires approval, klein shows:
+When a destructive tool call (`Write`, `Edit`, `MultiEdit`, `Bash`, or an MCP
+tool its server's [`approval`](#mcp--mcp-server-integration) setting marks) requires approval, klein shows:
 
 ```
 > Proceed with this action?
@@ -665,7 +667,7 @@ Rules from higher-priority files override lower-priority ones when patterns conf
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `tool` | string | Tool name in PascalCase (e.g. `Write`, `Bash`, `Edit`) |
+| `tool` | string | Tool name in PascalCase (e.g. `Write`, `Bash`, `Edit`), an MCP tool's name, or `*` for every tool |
 | `pattern` | string | Pattern matched against the tool's primary argument (see below) |
 | `behavior` | string | `"allow"` or `"deny"` |
 

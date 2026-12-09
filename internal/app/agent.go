@@ -1287,12 +1287,13 @@ func newSessionRules(isInteractive bool) *permission.RuleSet {
 	if isInteractive {
 		return &permission.RuleSet{}
 	}
-	tools := []string{toolWrite, toolEdit, toolMultiEdit, toolBash}
-	rules := make([]permission.PermissionRule, len(tools))
-	for i, t := range tools {
-		rules[i] = permission.PermissionRule{Tool: t, Pattern: "", Behavior: permission.RuleAllow}
-	}
-	return &permission.RuleSet{Rules: rules}
+	// Every tool, not just the built-in four: an MCP tool can ask for
+	// approval too (see domain.MCPToolAdapter.RequiresApproval), and a server
+	// or gateway session with a terminal on stdin would otherwise stop at an
+	// interactive prompt nobody is watching.
+	return &permission.RuleSet{Rules: []permission.PermissionRule{
+		{Tool: permission.AnyTool, Pattern: "", Behavior: permission.RuleAllow},
+	}}
 }
 
 // inferPattern derives a suggested allow pattern from the tool name and its primary argument.

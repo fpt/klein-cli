@@ -143,8 +143,10 @@ func (c *AnthropicClient) IsToolCapable() bool {
 
 // ChatWithToolChoice sends a message to Claude with tool choice control
 func (c *AnthropicClient) ChatWithToolChoice(ctx context.Context, messages []message.Message, toolChoice domain.ToolChoice, enableThinking bool, thinkingChan chan<- string) (message.Message, error) {
-	// Convert messages to Anthropic format
-	anthropicMessages := toAnthropicMessages(messages)
+	// Convert messages to Anthropic format; the leading system messages become
+	// the top-level system prompt.
+	system, rest := splitLeadingSystem(messages)
+	anthropicMessages := toAnthropicMessages(rest)
 
 	// Use the provided model or default to Claude Sonnet 4
 	claudeModel := getAnthropicModel(c.model)
@@ -161,6 +163,7 @@ func (c *AnthropicClient) ChatWithToolChoice(ctx context.Context, messages []mes
 		Messages:  anthropicMessages,
 		Model:     claudeModel,
 		Tools:     tools,
+		System:    system,
 	}
 
 	c.applyThinking(&messageParams)
@@ -192,8 +195,10 @@ func (c *AnthropicClient) SupportsVision() bool {
 
 // ChatWithThinking sends a message to Claude with thinking control
 func (c *AnthropicClient) Chat(ctx context.Context, messages []message.Message, enableThinking bool, thinkingChan chan<- string) (message.Message, error) {
-	// Convert messages to Anthropic format
-	anthropicMessages := toAnthropicMessages(messages)
+	// Convert messages to Anthropic format; the leading system messages become
+	// the top-level system prompt.
+	system, rest := splitLeadingSystem(messages)
+	anthropicMessages := toAnthropicMessages(rest)
 
 	// Use the provided model or default to Claude Sonnet 4
 	claudeModel := getAnthropicModel(c.model)
@@ -210,6 +215,7 @@ func (c *AnthropicClient) Chat(ctx context.Context, messages []message.Message, 
 		Messages:  anthropicMessages,
 		Model:     claudeModel,
 		Tools:     tools,
+		System:    system,
 	}
 
 	// Claude 5 models think whether or not it is requested; enableThinking
@@ -284,10 +290,20 @@ func (c *AnthropicClient) chatWithStreaming(ctx context.Context, messageParams a
 		message.EndThinking(thinkingChan)
 	}
 
-	// Now process the accumulated message like the non-streaming version
-	if len(acc.Content) == 0 {
-		return nil, fmt.Errorf("no content in accumulated Anthropic message")
+	// Capture token usage from the accumulated message, including cache stats,
+	// BEFORE any early return: tool-calling turns are the majority of agentic
+	// runs, and an empty or refused response is billed too.
+	// CacheReadInputTokens: tokens served from cache (savings).
+	// CacheCreationInputTokens: tokens written into cache this call (billed at 1.25x).
+	c.lastUsage = message.TokenUsage{
+		InputTokens:         int(acc.Usage.InputTokens),
+		OutputTokens:        int(acc.Usage.OutputTokens),
+		TotalTokens:         int(acc.Usage.InputTokens + acc.Usage.OutputTokens),
+		CachedTokens:        int(acc.Usage.CacheReadInputTokens),
+		CacheCreationTokens: int(acc.Usage.CacheCreationInputTokens),
 	}
+
+	// Now process the accumulated message like the non-streaming version
 
 	// Handle different content block types from accumulated message
 	var content string
@@ -309,22 +325,14 @@ func (c *AnthropicClient) chatWithStreaming(ctx context.Context, messageParams a
 		}
 	}
 
+	// Why the model stopped decides whether what it produced can be used.
+	if err := c.checkStopReason(&acc, content, len(toolCalls)); err != nil {
+		return nil, err
+	}
+
 	// Get accumulated thinking content and signature from streaming
 	finalThinking := thinkingBuilder.String()
 	finalSignature := signatureBuilder.String()
-
-	// Capture token usage from the accumulated message, including cache stats,
-	// BEFORE any tool-call early return — tool-calling turns are the majority of
-	// agentic runs and their usage must not be dropped.
-	// CacheReadInputTokens: tokens served from cache (savings).
-	// CacheCreationInputTokens: tokens written into cache this call (billed at 1.25x).
-	c.lastUsage = message.TokenUsage{
-		InputTokens:         int(acc.Usage.InputTokens),
-		OutputTokens:        int(acc.Usage.OutputTokens),
-		TotalTokens:         int(acc.Usage.InputTokens + acc.Usage.OutputTokens),
-		CachedTokens:        int(acc.Usage.CacheReadInputTokens),
-		CacheCreationTokens: int(acc.Usage.CacheCreationInputTokens),
-	}
 
 	// If we have tool calls, return a batch when multiple; single otherwise
 	if len(toolCalls) > 0 {

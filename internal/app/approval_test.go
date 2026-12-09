@@ -161,7 +161,8 @@ func TestSessionRules_BlanketAllow(t *testing.T) {
 
 func TestNewSessionRules_NonInteractive(t *testing.T) {
 	rs := newSessionRules(false)
-	for _, tool := range []string{"Write", "Edit", "MultiEdit", "Bash"} {
+	// The built-in four and any other tool (an MCP tool can ask for approval).
+	for _, tool := range []string{"Write", "Edit", "MultiEdit", "Bash", "github_delete_repo"} {
 		b, ok := rs.Check(tool, "anything")
 		if !ok || b != permission.RuleAllow {
 			t.Errorf("non-interactive: tool %q should be pre-approved", tool)

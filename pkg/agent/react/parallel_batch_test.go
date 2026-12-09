@@ -2,6 +2,7 @@ package react
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -205,3 +206,47 @@ func (s *stubTool) Handler() func(ctx context.Context, args message.ToolArgument
 type noopSituation struct{}
 
 func (noopSituation) InjectMessage(_ domain.State, _ int, _ int) {}
+
+// approvalTool is a stubTool that states its own approval requirement, as an
+// MCP tool does via domain.ApprovalRequirer.
+type approvalTool struct {
+	stubTool
+	requires bool
+}
+
+func (a *approvalTool) RequiresApproval() bool { return a.requires }
+
+// A tool that says it needs approval pauses the loop like Write does; one that
+// says it does not runs straight through.
+func TestToolOwnApprovalRequirement(t *testing.T) {
+	for _, requires := range []bool{true, false} {
+		tools := map[message.ToolName]message.Tool{
+			"mcp_delete": &approvalTool{stubTool: stubTool{name: "mcp_delete"}, requires: requires},
+		}
+		tm := &mockToolManager{
+			getToolsFunc: func() map[message.ToolName]message.Tool { return tools },
+			callToolFunc: func(context.Context, message.ToolName, message.ToolArgumentValues) (message.ToolResult, error) {
+				return message.ToolResult{Text: "ok"}, nil
+			},
+		}
+		turn := 0
+		llm := &mockLLM{
+			chatWithToolChoiceFunc: func(context.Context, []message.Message, domain.ToolChoice) (message.Message, error) {
+				turn++
+				if turn == 1 {
+					return message.NewToolCallMessage("mcp_delete", message.ToolArgumentValues{}), nil
+				}
+				return message.NewChatMessage(message.MessageTypeAssistant, "done"), nil
+			},
+		}
+		r, _ := NewReAct(llm, tm, state.NewMessageState(), noopSituation{}, 5)
+		_, err := r.Run(context.Background(), "go")
+		r.Close()
+		if requires && !errors.Is(err, ErrWaitingForApproval) {
+			t.Errorf("requires=true: err = %v, want ErrWaitingForApproval", err)
+		}
+		if !requires && err != nil {
+			t.Errorf("requires=false: err = %v, want none", err)
+		}
+	}
+}

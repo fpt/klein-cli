@@ -54,6 +54,9 @@ type RuleSet struct {
 	Rules []PermissionRule
 }
 
+// AnyTool as a rule's Tool matches every tool.
+const AnyTool = "*"
+
 // Check looks up toolName + arg against the rule set.
 // Returns (behavior, true) for the first matching rule, or ("", false) if
 // no rule matches (caller should fall through to the interactive dialog).
@@ -62,7 +65,7 @@ func (rs *RuleSet) Check(toolName, arg string) (RuleBehavior, bool) {
 		return "", false
 	}
 	for _, r := range rs.Rules {
-		if r.Tool != toolName {
+		if r.Tool != toolName && r.Tool != AnyTool {
 			continue
 		}
 		if matchPattern(r.Pattern, arg) {

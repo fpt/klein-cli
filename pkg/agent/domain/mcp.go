@@ -61,6 +61,40 @@ type MCPServerConfig struct {
 
 	// Tool filtering
 	AllowedTools []string `json:"allowed_tools,omitempty"` // If specified, only these tools will be loaded
+
+	// Approval decides which of this server's tools pause for the user's
+	// approval before they run: MCPApprovalAuto (empty, the default),
+	// MCPApprovalAlways or MCPApprovalNever.
+	Approval string `json:"approval,omitempty"`
+}
+
+// MCP approval policies for MCPServerConfig.Approval.
+const (
+	// MCPApprovalAuto asks before a tool the server annotates as destructive
+	// (destructiveHint true, readOnlyHint not true). Annotations are the
+	// server's own claim, so they are only used to add a prompt: a tool with
+	// none, or one claiming to be read-only, runs as MCP tools always have.
+	MCPApprovalAuto = ""
+	// MCPApprovalAlways asks before every tool of the server.
+	MCPApprovalAlways = "always"
+	// MCPApprovalNever never asks, whatever the annotations say.
+	MCPApprovalNever = "never"
+)
+
+// ValidMCPApproval reports whether s is a known approval policy.
+func ValidMCPApproval(s string) bool {
+	switch s {
+	case MCPApprovalAuto, "auto", MCPApprovalAlways, MCPApprovalNever:
+		return true
+	}
+	return false
+}
+
+// ApprovalRequirer is implemented by a tool that decides for itself whether a
+// call needs the user's approval. The ReAct loop consults it for tools it has
+// no built-in rule for.
+type ApprovalRequirer interface {
+	RequiresApproval() bool
 }
 
 // MCPOAuthConfig configures the OAuth 2.1 authorization-code flow (PKCE, and
@@ -152,6 +186,27 @@ type MCPToolAdapter struct {
 	mcpTool    mcpapi.Tool
 	serverName string
 	client     MCPClient
+	approval   string // MCPServerConfig.Approval of the owning server
+}
+
+// SetApprovalPolicy sets the owning server's approval policy (one of the
+// MCPApproval* values).
+func (a *MCPToolAdapter) SetApprovalPolicy(policy string) { a.approval = policy }
+
+// RequiresApproval implements ApprovalRequirer from the server's policy and,
+// under the default policy, the tool's annotations.
+func (a *MCPToolAdapter) RequiresApproval() bool {
+	switch a.approval {
+	case MCPApprovalAlways:
+		return true
+	case MCPApprovalNever:
+		return false
+	}
+	ann := a.mcpTool.Annotations
+	if ann.ReadOnlyHint != nil && *ann.ReadOnlyHint {
+		return false
+	}
+	return ann.DestructiveHint != nil && *ann.DestructiveHint
 }
 
 // NewMCPToolAdapter creates a new adapter for an MCP tool

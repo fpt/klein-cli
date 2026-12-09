@@ -70,6 +70,7 @@ base_dir = "~/.klein"        # top-level keys first — anything after a
 [mcp.NAME] # one table per MCP server
 [agent]    # …
 [bash]     # …
+[tools]    # …
 [claw]     # gateway; see §5
 ```
 
@@ -458,6 +459,20 @@ make
 npm install, npm run, npm test
 ```
 
+### `tools` — tool families
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `task_tracking` | string | `"deferred"` | How the task tools (`TaskCreate`, `TaskUpdate`) are offered: `deferred` — in the ToolSearch catalog, loaded only if the model asks for them; `preload` — offered from the first request; `off` — not registered |
+
+Task tracking is opt-in. A session that never loads the task tools pays
+nothing for them. Once it does, klein shows the current list to the model in
+the situation message on every step, so there is no tool for reading it back.
+The list belongs to the session: it is kept beside the session file, a fresh
+session starts empty, `--continue` resumes it, and `/clear` empties it. A
+subagent keeps its own list, and gets the task tools only when its definition
+names them or the mode is `preload`. Design: `doc/task_management_design.md`.
+
 ### `mcp` — MCP server integration
 
 `mcp` is a **map of server name → config**, matching the Claude Code / Cursor
@@ -777,7 +792,7 @@ disable-model-invocation: false
 |-------|------|---------|-------------|
 | `name` | string | directory name | Identifier: the name a role is selected by (`-r`), or a skill is invoked by |
 | `description` | string | `""` | Shown in `/help` and skill listings |
-| `allowed-tools` | string | `""` | Tools loaded **up front**. Every skill also gets **`ToolSearch`**: any tool not listed (incl. MCP tools, which can't be enumerated) stays deferred and the model loads it on demand. Omit `allowed-tools` to start from a small default core (Read/LS/Glob/Grep/Write/Edit/Bash/TodoWrite) and search for the rest. (The CLI `--allowed-tools` flag is a hard restriction — no ToolSearch.) |
+| `allowed-tools` | string | `""` | Tools loaded **up front**. Every skill also gets **`ToolSearch`**: any tool not listed (incl. MCP tools, which can't be enumerated) stays deferred and the model loads it on demand. Omit `allowed-tools` to start from a small default core (Read/LS/Glob/Grep/Write/Edit/Bash) and search for the rest. (The CLI `--allowed-tools` flag is a hard restriction — no ToolSearch.) |
 | `argument-hint` | string | `""` | Usage hint displayed to the user |
 | `user-invocable` | bool | `true` | Skills only: set `false` to hide from `/list`. Roles are never listed there |
 | `model` | string | `""` | Override model for this role/skill; empty = use settings default |
@@ -993,10 +1008,9 @@ $HOME/.klein/
 ├── projects/
 │   └── {project-basename}-{hash}/      # One directory per project
 │       ├── project_info.txt            # Project path and metadata
-│       ├── todos.json                  # Todo list
-│       ├── tasks.json                  # Task list
 │       ├── sessions/                   # One file per interactive run
-│       │   └── YYYYMMDDTHHMMSS.ffffff.json
+│       │   ├── YYYYMMDDTHHMMSS.ffffff.json
+│       │   └── YYYYMMDDTHHMMSS.ffffff.json.tasks.json  # that session's task list
 │       └── history.txt                 # Readline command history
 ├── sessions/                            # Per-session Connect-gRPC state (serve mode / gateway)
 ├── mcp-auth/                            # OAuth credentials, one file per MCP server (mode 0600)

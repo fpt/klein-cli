@@ -1,6 +1,10 @@
 # Task management design
 
-Status: proposal. Nothing described under "Design" is implemented yet.
+Status: implemented, with the default flipped to `deferred` and `TodoWrite`
+retired in one step (Rollout steps 1, 2, 4 and 5). The measurement (step 3)
+was run afterwards rather than before; see the PR that implemented this.
+Not done: offering the family to app-server backends under `preload`
+(§6) — they are offered no task tools in any mode.
 
 ## Summary
 
@@ -197,6 +201,49 @@ default flips, run the same tasks with `preload` and `deferred` on each backend
 
 Use multi-step tasks, since a one-step task cannot show a difference. One run
 per cell is not enough to call a result; repeat each at least three times.
+
+## Measurement results (2026-12-09)
+
+Run after implementation, with the prompts as shipped (no role text telling
+the model to track tasks in either arm). Two multi-step Go tasks in fixture
+modules — calc (5 changes) and inventory (6 changes) — each judged by the
+same script (build, vet, tests, and a check per requested change). Three runs
+per cell, one-shot mode, Anthropic `claude-sonnet-5-5` and OpenAI
+`gpt-6-luna`. No Gemini key was available, so Gemini is unmeasured.
+
+| Backend | Task | Arm | Pass | Task-tool calls | Tool calls | LLM calls | Total tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|
+| anthropic | calc | preload | 3/3 | 0 | 18 | 8 | 105,873 | 52 |
+| anthropic | calc | deferred | 3/3 | 0 | 18 | 8 | 103,183 | 51 |
+| anthropic | inv | preload | 3/3 | 0 | 9 | 6 | 51,019 | 20 |
+| anthropic | inv | deferred | 3/3 | 0 | 9 | 6 | 53,878 | 22 |
+| openai | calc | preload | 3/3 | 0 | 14 | 10 | 56,558 | 29 |
+| openai | calc | deferred | 3/3 | 0 | 14 | 8 | 41,980 | 22 |
+| openai | inv | preload | 3/3 | 0 | 9 | 6 | 28,033 | 19 |
+| openai | inv | deferred | 3/3 | 0 | 8 | 7 | 32,399 | 15 |
+
+Medians per cell. Token totals are summed over every LLM call of the run
+(`[run-usage]`).
+
+What it shows:
+
+- Every run completed the task, in both arms.
+- **Neither model called a task tool in any run, even when the tools were
+  preloaded.** Under `deferred` none opted in either. So on tasks of this size
+  the arms differ only by whether two tool schemas are sent.
+- Token and time differences between arms are within run-to-run variance
+  (OpenAI calc/deferred alone ranged 41k–89k).
+
+What it does not show:
+
+- It does not compare against the old behaviour (`TodoWrite` preloaded *and*
+  the role prompts and per-prompt injection telling the model to use it).
+  That arm was not run; the nudges were the larger cost the design removes.
+- Larger tasks, where tracking might pay off, and Gemini.
+- In a separate probe, a model in `deferred` mode called `TaskCreate` by name
+  without loading it (the name is in the catalog hint, and deferred tools are
+  callable by name). That is allowed by design; it means "opted in" can also
+  happen without a ToolSearch call.
 
 ## Rollout
 

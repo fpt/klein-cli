@@ -60,7 +60,7 @@ note that the new skill loads on the next session (in the gateway: after
 ## Tool names for `allowed-tools`
 
 Filesystem: `Read`, `Write`, `Edit`, `LS`, `Glob`, `Grep` · Shell: `Bash` ·
-Todos: `TodoWrite` · Web: `WebFetch`, `WebSearch` · Market: `MarketQuote`,
+Tasks: `TaskCreate`, `TaskUpdate` · Web: `WebFetch`, `WebSearch` · Market: `MarketQuote`,
 `MarketHistory`, `MarketNews` · Memory: `MemorySearch`, `MemoryGet`,
 `MemoryWrite` · plus any MCP tools in use.
 

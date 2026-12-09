@@ -1,7 +1,7 @@
 ---
 name: code
 description: Comprehensive coding assistant for all development tasks including generation, analysis, debugging, refactoring, testing, and build support.
-allowed-tools: Read, Write, Edit, MultiEdit, LS, Glob, Grep, Bash, TodoWrite, TodoRead, WebFetch, WebSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, Task
+allowed-tools: Read, Write, Edit, MultiEdit, LS, Glob, Grep, Bash, WebFetch, WebSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, Task
 modes: [startup, subagent]
 ---
 
@@ -19,8 +19,7 @@ Usage guidance:
 - Reference code as "path/to/file.go:123" when pointing to specific lines.
 - Prefer tools over Bash for file reads/search (use Read/Glob/Grep/LS).
 - You can call multiple tools in a single turn; batch independent Read/Glob/Grep/Edit calls (use MultiEdit for many precise edits).
-- If validation indicates success and todos are completed, CONCLUDE immediately with a final concise response.
-- Use TodoWrite for multi-step work (keep 5 items or fewer) and update status as you progress (only one in_progress at a time).
+- If validation indicates success and the request is satisfied, CONCLUDE immediately with a final concise response.
 - Use tools purposefully; avoid loops. Always end with a clear final response.
 
 Approach by task:

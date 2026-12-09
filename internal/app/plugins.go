@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/fpt/klein-cli/internal/config"
 	"github.com/fpt/klein-cli/internal/permission"
 	pluginpkg "github.com/fpt/klein-cli/internal/plugin"
 	"github.com/fpt/klein-cli/internal/skill"
@@ -173,6 +174,7 @@ func (a *Agent) selectToolManager(def *skill.Definition) (domain.ToolManager, bo
 		return skill.NewFilteredToolManager(a.allToolManagers, def.Tools), false
 	case a.deferredTools != nil:
 		a.deferredTools.SetCore(def.Preload) // empty → default core
+		a.activateTaskTools()
 		return a.deferredTools, true
 	default:
 		// Fallback for agents built without the constructor (tests).
@@ -340,4 +342,17 @@ func SplitSlashCommand(input string) (name, args string) {
 		args = strings.TrimSpace(parts[1])
 	}
 	return name, args
+}
+
+// activateTaskTools loads the task family into the deferred view when this
+// session should have it without searching: the setting says "preload", or the
+// session already keeps a list — after --continue the loaded set (in memory)
+// is empty, but a non-empty list means the session opted in before.
+func (a *Agent) activateTaskTools() {
+	if a.taskToolManager == nil || a.deferredTools == nil {
+		return
+	}
+	if taskTrackingMode(a.settings) == config.TaskTrackingPreload || a.taskToolManager.HasTasks() {
+		a.deferredTools.Activate(tool.TaskToolNames...)
+	}
 }

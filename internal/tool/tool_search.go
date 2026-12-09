@@ -15,11 +15,12 @@ import (
 const ToolSearchName message.ToolName = "ToolSearch"
 
 // defaultCoreTools are always exposed to the model (never deferred). They are
-// the bread-and-butter file/shell/todo tools plus ToolSearch itself, so basic
-// work needs no discovery round-trip.
+// the bread-and-butter file/shell tools plus ToolSearch itself, so basic work
+// needs no discovery round-trip. Task tracking is deliberately not among them:
+// it is opt-in (see doc/task_management_design.md).
 var defaultCoreTools = map[message.ToolName]bool{
 	"Read": true, "LS": true, "Glob": true, "Grep": true,
-	"Write": true, "Edit": true, "Bash": true, "TodoWrite": true,
+	"Write": true, "Edit": true, "Bash": true,
 }
 
 // DeferredToolManager wraps a full tool catalog but exposes only a small core
@@ -34,6 +35,10 @@ type DeferredToolManager struct {
 
 	mu     sync.Mutex
 	active map[message.ToolName]bool // loaded via ToolSearch (persists for the manager's life)
+
+	// families groups tools that are loaded together: loading any member
+	// loads them all. Keyed by member, valued by the whole family.
+	families map[message.ToolName][]message.ToolName
 
 	searchTool message.Tool
 }
@@ -66,6 +71,70 @@ func (d *DeferredToolManager) SetCore(names []string) {
 		}
 	}
 	d.core = core
+}
+
+// AddFamily declares tools that are only useful together. Whenever ToolSearch
+// loads one of them, it loads all of them.
+func (d *DeferredToolManager) AddFamily(names ...string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.families == nil {
+		d.families = make(map[message.ToolName][]message.ToolName)
+	}
+	family := make([]message.ToolName, 0, len(names))
+	for _, n := range names {
+		family = append(family, message.ToolName(n))
+	}
+	for _, n := range family {
+		d.families[n] = family
+	}
+}
+
+// Activate loads tools as if ToolSearch had loaded them — for a tool the
+// caller knows the model will want, like the task tools in a session that
+// already has a task list. Names not in the catalog are ignored.
+func (d *DeferredToolManager) Activate(names ...string) {
+	catalog := d.source.GetTools()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, n := range names {
+		if _, ok := catalog[message.ToolName(n)]; ok {
+			d.active[message.ToolName(n)] = true
+		}
+	}
+}
+
+// IsActive reports whether a tool has been loaded (via ToolSearch or
+// Activate). A core tool is exposed without being active.
+func (d *DeferredToolManager) IsActive(name string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.active[message.ToolName(name)]
+}
+
+// withFamilies extends a set of matched tools with the rest of each one's
+// family, keeping only tools that are in the deferred catalog.
+func (d *DeferredToolManager) withFamilies(matched, catalog []toolInfo) []toolInfo {
+	byName := make(map[message.ToolName]toolInfo, len(catalog))
+	for _, info := range catalog {
+		byName[info.name] = info
+	}
+	seen := make(map[message.ToolName]bool, len(matched))
+	for _, m := range matched {
+		seen[m.name] = true
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := matched
+	for _, m := range matched {
+		for _, member := range d.families[m.name] {
+			if info, ok := byName[member]; ok && !seen[member] {
+				seen[member] = true
+				out = append(out, info)
+			}
+		}
+	}
+	return out
 }
 
 // isExposed reports whether a tool is currently visible to the model.
@@ -256,6 +325,7 @@ func (d *DeferredToolManager) handleSearch(args message.ToolArgumentValues) mess
 		return message.NewToolResultText(fmt.Sprintf(
 			"No tools matched %q. Deferred tools: %s", query, strings.Join(d.DeferredNames(), ", ")))
 	}
+	matched = d.withFamilies(matched, catalog)
 
 	d.mu.Lock()
 	for _, m := range matched {

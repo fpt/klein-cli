@@ -26,7 +26,7 @@ func TestSkillBasedToolSelection(t *testing.T) {
 	workingDir := "/tmp/klein-agent-test"
 
 	// Create tool managers
-	todoManager := tool.NewTodoToolManager(workingDir)
+	taskManager := tool.NewInMemoryTaskToolManager()
 	fsConfig := infra.DefaultFileSystemConfig(workingDir)
 	fsRepo := infra.NewOSFilesystemRepository()
 	filesystemManager := tool.NewFileSystemToolManager(fsRepo, fsConfig, workingDir)
@@ -35,7 +35,7 @@ func TestSkillBasedToolSelection(t *testing.T) {
 	searchManager := tool.NewSearchToolManager(tool.SearchConfig{WorkingDir: workingDir})
 	webManager := tool.NewWebToolManager()
 
-	allManagers := tool.NewCompositeToolManager(todoManager, filesystemManager, bashManager, searchManager, webManager)
+	allManagers := tool.NewCompositeToolManager(taskManager, filesystemManager, bashManager, searchManager, webManager)
 
 	// Create skills with different tool scopes
 	skills := skill.DefinitionMap{
@@ -54,7 +54,7 @@ func TestSkillBasedToolSelection(t *testing.T) {
 	agent := &Agent{
 		llmClient:       &mockAgentLLM{},
 		allToolManagers: allManagers,
-		todoToolManager: todoManager,
+		taskToolManager: taskManager,
 		sharedState:     state.NewMessageState(),
 		workingDir:      workingDir,
 		definitions:     skills,
@@ -66,7 +66,10 @@ func TestSkillBasedToolSelection(t *testing.T) {
 		tools := toolManager.GetTools()
 
 		// Should have tools from all managers
-		requiredTools := []string{"TodoWrite", "Read", "Write", "Bash", "Glob", "Grep", "WebFetch", "WebFetchBlock"}
+		requiredTools := []string{
+			toolTaskCreate, catToolRead, toolWrite, toolBash,
+			catToolGlob, "Grep", "WebFetch", "WebFetchBlock",
+		}
 		for _, toolName := range requiredTools {
 			if _, exists := tools[message.ToolName(toolName)]; !exists {
 				t.Errorf("code skill: expected tool '%s' but didn't find it", toolName)
@@ -91,7 +94,7 @@ func TestSkillBasedToolSelection(t *testing.T) {
 		}
 
 		// Should NOT have Write, Bash, etc.
-		for _, name := range []string{"Write", "Bash", "TodoWrite"} {
+		for _, name := range []string{toolWrite, toolBash, toolTaskCreate} {
 			if _, exists := tools[message.ToolName(name)]; exists {
 				t.Errorf("readonly skill: should not have tool '%s'", name)
 			}
@@ -102,14 +105,14 @@ func TestSkillBasedToolSelection(t *testing.T) {
 // TestCompositeToolManager_Agent tests the composite tool manager functionality
 func TestCompositeToolManager_Agent(t *testing.T) {
 	testWorkDir := "/tmp/klein-composite-test"
-	todoManager := tool.NewTodoToolManager(testWorkDir)
+	taskManager := tool.NewInMemoryTaskToolManager()
 	fsConfig := infra.DefaultFileSystemConfig(".")
 	fsRepo := infra.NewOSFilesystemRepository()
 	fsManager := tool.NewFileSystemToolManager(fsRepo, fsConfig, testWorkDir)
 	bashConfig := tool.BashConfig{WorkingDir: testWorkDir, MaxDuration: 120 * time.Second}
 	bashManager := tool.NewBashToolManager(bashConfig)
 
-	composite := tool.NewCompositeToolManager(todoManager, fsManager, bashManager)
+	composite := tool.NewCompositeToolManager(taskManager, fsManager, bashManager)
 	tools := composite.GetTools()
 
 	if _, exists := tools[message.ToolName("Bash")]; !exists {
@@ -118,7 +121,7 @@ func TestCompositeToolManager_Agent(t *testing.T) {
 	if _, exists := tools[message.ToolName("Read")]; !exists {
 		t.Error("Expected to find Read tool from filesystem manager")
 	}
-	if _, exists := tools[message.ToolName("TodoWrite")]; !exists {
+	if _, exists := tools[message.ToolName("TaskCreate")]; !exists {
 		t.Error("Expected to find TodoWrite tool from todo manager")
 	}
 	if tool, exists := composite.GetTool(message.ToolName("Read")); !exists {

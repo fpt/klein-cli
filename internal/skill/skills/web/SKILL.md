@@ -1,7 +1,7 @@
 ---
 name: web
 description: Retrieve and analyze web content including HTML pages and images
-allowed-tools: WebFetch, WebFetchBlock, WebSearch, Read, LS, Glob, TodoWrite
+allowed-tools: WebFetch, WebFetchBlock, WebSearch, Read, LS, Glob
 argument-hint: "URL or web research query"
 user-invocable: true
 ---
@@ -31,7 +31,6 @@ Working Directory: {{workingDir}}
 - Start with the given URL or search query, then drill into linked resources as needed
 - For images: WebFetch returns them as base64 for vision analysis — describe what you see
 - Keep responses focused on what the user asked. Don't dump raw content; summarize and extract relevant parts.
-- Use TodoWrite for multi-step research tasks to track progress
 - Cite sources with URLs when presenting findings
 - Verify before you conclude: don't assert anything the fetched sources don't support. If the evidence is thin, single-source, or conflicting, say so instead of presenting it as settled.
 

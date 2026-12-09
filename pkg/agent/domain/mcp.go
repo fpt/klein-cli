@@ -220,15 +220,18 @@ func (a *MCPToolAdapter) Handler() func(ctx context.Context, args message.ToolAr
 		// Extract text content from result; images (screenshots from a
 		// perception server) ride along so a vision model can see them.
 		textContent := extractTextFromMCPResult(result)
+		images := extractImagesFromMCPResult(result)
 		// A failed call is an error result whether or not it carries a message;
-		// returned as plain text it would read to the model as a success.
+		// returned as plain text it would read to the model as a success. Any
+		// images stay with it — a screenshot of the failure is often the most
+		// useful part.
 		if result != nil && result.IsError {
 			if textContent == "" {
 				textContent = "tool execution failed"
 			}
-			return message.NewToolResultError(textContent), nil
+			return message.ToolResult{Error: textContent, Images: images}, nil
 		}
-		if images := extractImagesFromMCPResult(result); len(images) > 0 {
+		if len(images) > 0 {
 			return message.NewToolResultWithImages(textContent, images), nil
 		}
 		return message.NewToolResultText(textContent), nil

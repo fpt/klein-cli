@@ -104,3 +104,18 @@ func TestMCPToolHandlerIsError(t *testing.T) {
 		}
 	}
 }
+
+// An error result keeps its images: a screenshot of the failure is evidence.
+func TestMCPToolHandlerIsErrorKeepsImages(t *testing.T) {
+	client := &fakeMCPClient{result: &mcpapi.CallToolResult{IsError: true, Content: []mcpapi.Content{
+		mcpapi.NewTextContent("element not found"),
+		mcpapi.NewImageContent("AAAA", "image/png"),
+	}}}
+	res, err := NewMCPToolAdapter(mcpapi.Tool{Name: "t"}, "s", client).Handler()(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Error != "element not found" || len(res.Images) != 1 || res.Images[0] != "AAAA" {
+		t.Errorf("result = %+v, want the error and its image", res)
+	}
+}

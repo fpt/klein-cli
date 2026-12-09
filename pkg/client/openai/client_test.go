@@ -22,8 +22,6 @@ func TestGetOpenAIModel(t *testing.T) {
 		{ModelAstra62, ModelAstra62},
 		{ModelTerra61, ModelTerra61},
 		// Unlisted → passed through, never swapped for the default.
-		{"gpt-6.3-sol", "gpt-6.3-sol"},
-		{"gpt-5.5", "gpt-5.5"},
 		{"unknown-model", "unknown-model"},
 		// Empty → default.
 		{"", defaultModel},

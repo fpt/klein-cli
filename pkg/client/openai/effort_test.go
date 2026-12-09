@@ -47,7 +47,7 @@ func TestSupportedEffort(t *testing.T) {
 		// Not probed (newer or unlisted): none is raised to low, the safe side.
 		{ModelSol62, shared.ReasoningEffortNone, shared.ReasoningEffortLow},
 		{ModelTerra61, shared.ReasoningEffortNone, shared.ReasoningEffortLow},
-		{"gpt-6.3-sol", shared.ReasoningEffortNone, shared.ReasoningEffortLow},
+		{"unknown-model", shared.ReasoningEffortNone, shared.ReasoningEffortLow},
 		{ModelSol62, shared.ReasoningEffortHigh, shared.ReasoningEffortHigh},
 	}
 	for _, tc := range cases {

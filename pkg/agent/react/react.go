@@ -3,6 +3,7 @@ package react
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -74,6 +75,15 @@ type ReAct struct {
 	// agent's declared tool list constitutes consent. Never set this on the
 	// top-level interactive agent.
 	skipApproval bool
+
+	// approvalQueue holds the tool calls of a turn that contains at least one
+	// call needing approval, not yet run. Such a turn runs its calls one at a
+	// time, pausing before each call that needs approval; the head is the call
+	// pendingToolCall names while paused. See drainApprovalQueue.
+	approvalQueue []*message.ToolCallMessage
+	// headApproved is set by Resume when the paused head was approved, so the
+	// next drain runs it instead of pausing on it again.
+	headApproved bool
 }
 
 // SetSkipApproval toggles auto-approval of every tool call. Intended for
@@ -252,17 +262,12 @@ func (r *ReAct) Run(ctx context.Context, input string, images ...string) (messag
 func (r *ReAct) Resume(ctx context.Context) (message.Message, error) {
 	r.status = domain.AgentStatusRunning
 
-	if r.pendingToolCall != nil {
-		resp := r.pendingToolCall
+	if len(r.approvalQueue) > 0 {
+		// Still pending means approved: CancelPendingToolCall clears it.
+		r.headApproved = r.pendingToolCall != nil
 		r.pendingToolCall = nil
-
-		done, err := r.processResponse(ctx, r.currentIteration, resp)
-		if err != nil {
+		if err := r.drainApprovalQueue(ctx); err != nil {
 			return nil, err
-		}
-		if done {
-			r.status = domain.AgentStatusCompleted
-			return resp, nil
 		}
 	}
 
@@ -306,9 +311,15 @@ func (r *ReAct) CancelPendingToolCall() {
 			// Add the declined result to state to complete the pair
 			r.state.AddMessage(declinedResult)
 		}
+		// The declined call leaves the queue; the rest of its turn still runs
+		// (each call asked about in turn) when the caller resumes.
+		if len(r.approvalQueue) > 0 && r.approvalQueue[0] == r.pendingToolCall {
+			r.approvalQueue = r.approvalQueue[1:]
+		}
 
 		r.pendingToolCall = nil
 	}
+	r.headApproved = false
 	r.status = domain.AgentStatusRunning
 }
 
@@ -385,30 +396,25 @@ func (r *ReAct) runInternal(ctx context.Context) (message.Message, error) {
 		// Accumulate usage for the run-level token budget (every LLM call).
 		r.accumulateUsage()
 
-		// Check tool call if it requires user's approval (file writing operations and bash commands)
-		if toolCall, ok := resp.(*message.ToolCallMessage); ok && !r.skipApproval {
-			toolName := string(toolCall.ToolName())
-
-			// Check for file operations that require approval
-			requiresApproval := toolName == "Write" || toolName == "Edit" || toolName == "MultiEdit"
-
-			// Check for bash commands that may require approval
-			if !requiresApproval && (toolName == "Bash") {
-				requiresApproval = r.bashCommandRequiresApproval(toolCall)
-			}
-
-			// A tool with its own policy (an MCP tool, from its server's
-			// setting and annotations) decides for itself.
-			if !requiresApproval && r.toolManager != nil {
-				if t, ok := r.toolManager.GetTools()[toolCall.ToolName()].(domain.ApprovalRequirer); ok {
-					requiresApproval = t.RequiresApproval()
+		// A turn with any call that needs the user's approval — a single call
+		// or a batch — runs its calls one at a time, pausing before each such
+		// call. Every other turn takes the usual path (a batch of subagent
+		// dispatches still runs in parallel).
+		if !r.skipApproval {
+			if calls := toolCallsOf(resp); len(calls) > 0 && slices.ContainsFunc(calls, r.requiresApproval) {
+				// Record the turn's calls first, as the batch path does: the
+				// results follow in the same order, and a call that is paused
+				// on, then declined, is already in the history its declined
+				// result answers.
+				for _, call := range calls {
+					r.state.AddMessage(call)
 				}
-			}
-
-			if requiresApproval {
-				r.pendingToolCall = toolCall
-				r.status = domain.AgentStatusWaitingForApproval
-				return nil, ErrWaitingForApproval
+				r.approvalQueue = calls
+				r.headApproved = false
+				if err := r.drainApprovalQueue(ctx); err != nil {
+					return nil, err
+				}
+				continue
 			}
 		}
 

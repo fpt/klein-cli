@@ -90,6 +90,23 @@ func ValidMCPApproval(s string) bool {
 	return false
 }
 
+// ToolLookup is implemented by a tool manager that can find a tool by name in
+// its whole catalog — including one it does not currently expose, like a
+// deferred tool not yet loaded by ToolSearch, which is still callable.
+type ToolLookup interface {
+	GetTool(name message.ToolName) (message.Tool, bool)
+}
+
+// LookupTool finds a tool by name, through ToolLookup when the manager
+// implements it and in the exposed set otherwise.
+func LookupTool(tm ToolManager, name message.ToolName) (message.Tool, bool) {
+	if l, ok := tm.(ToolLookup); ok {
+		return l.GetTool(name)
+	}
+	t, ok := tm.GetTools()[name]
+	return t, ok
+}
+
 // ApprovalRequirer is implemented by a tool that decides for itself whether a
 // call needs the user's approval. The ReAct loop consults it for tools it has
 // no built-in rule for.

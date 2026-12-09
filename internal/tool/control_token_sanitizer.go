@@ -55,3 +55,9 @@ func (s *ControlTokenSanitizer) CallTool(
 	// callers match on the inner manager's sentinels.
 	return res, err //nolint:wrapcheck // transparent decorator
 }
+
+// GetTool looks a tool up in the inner manager's whole catalog, so a wrapper
+// does not hide a deferred tool from domain.LookupTool.
+func (s *ControlTokenSanitizer) GetTool(name message.ToolName) (message.Tool, bool) {
+	return domain.LookupTool(s.inner, name)
+}

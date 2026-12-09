@@ -271,3 +271,27 @@ func TestToolCallMetadataSurvivesRoundTrip(t *testing.T) {
 		t.Errorf("signature after round trip = %v, want EllK", got)
 	}
 }
+
+// Provider state on a chat message (OpenAI reasoning items, an Anthropic
+// thinking signature) must survive a session save and reload.
+func TestChatMessageMetadataSurvivesRoundTrip(t *testing.T) {
+	t.Parallel()
+	msg := message.NewChatMessageWithThinking(message.MessageTypeAssistant, "answer", "thought")
+	msg.SetMetadata("openai_reasoning_items", `[{"id":"rs_1"}]`)
+
+	data, err := json.Marshal(messageToSerializable(msg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s repository.MessageHistory
+	if err := json.Unmarshal(data, &s); err != nil {
+		t.Fatal(err)
+	}
+	restored := serializableToMessage(s)
+	if got := restored.Metadata()["openai_reasoning_items"]; got != `[{"id":"rs_1"}]` {
+		t.Errorf("metadata after round trip = %v", got)
+	}
+	if restored.Thinking() != "thought" {
+		t.Errorf("thinking = %q", restored.Thinking())
+	}
+}

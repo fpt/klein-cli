@@ -26,7 +26,7 @@ go run klein/main.go [flags] [prompt]
 |------|------|---------|-------------|
 | `-b`, `--backend` | string | `""` | LLM backend: `openai`, `anthropic`, `gemini`, `codex`, `appserver` |
 | `-m`, `--model` | string | `""` | Model name (overrides settings file) |
-| `-r`, `--role` | string | `"code"` | Role (startup prompt) to open the session with: `code`, `cad`, `claw`, `review`, or any startup-capable agent (`explore`, `plan`, `general-purpose`). Naming a *skill* is rejected — see [§4](#4-roles-and-skills) |
+| `-r`, `--role` | string | `"code"` | Role (startup prompt) to open the session with: `code`, `cad`, `claw`, `game`, `review`, or any startup-capable agent (`explore`, `plan`, `general-purpose`). Naming a *skill* is rejected — see [§4](#4-roles-and-skills) |
 | `--workdir` | string | `"."` | Working directory for all file operations |
 | `--settings` | string | `""` | Path to a settings file (see [§2](#2-settings-toml)). Parsed as TOML whatever the file is named — the extension carries no meaning, and a `.json` passed here fails to parse rather than falling back. |
 | `--allowed-tools` | string | `""` | Comma-separated tool names, overrides skill's `allowed-tools` |
@@ -593,6 +593,30 @@ infers `sse`), and the server only answers **while Fusion is running** — it
 binds loopback, so reaching an instance on another machine needs an SSH tunnel
 or port-forward to that host.
 
+**Call of Dragons for the `game` role.** The `game` role drives the game on an
+Android device through [nautilus-mcp](https://github.com/fpt/nautilus-mcp) —
+almost entirely through its `nautilus_run` tool, which runs whole checked
+commands (`cod.marches`, `cod.gather X Y`, `cod.rally`, …). Register the
+server under the name `nautilus`; for a whole-agent backend, proxy it too:
+
+```toml
+[mcp.nautilus]
+command = "nautilus-mcp"
+
+[appserver]                        # or [codex]: only for those backends
+proxy_mcp_servers = ["nautilus"]
+```
+
+Leave `defer_mcp_tools` off for it: the role relies on `nautilus_run`'s
+description, which lists the commands, being visible from the first turn.
+
+The role's `tools:` is a **hard cap** — the nautilus tools it names, plus
+`TodoWrite` and `AskUserQuestion`; no shell, no file edits. That cap is
+enforced on klein's own backends (`anthropic`, `openai`, `gemini`). A
+whole-agent backend (`appserver`, `codex`) is offered its tools when it
+starts, before any role is chosen, and a spawned app-server brings its own
+built-in tools besides; there the role's prompt applies but its cap does not.
+
 ### Example settings file
 
 ```toml
@@ -726,7 +750,7 @@ message with `/<skill>`, and `schedules[].skill` picks one for a scheduled turn.
 | | Role | Skill |
 |---|---|---|
 | File | `roles/{name}/ROLE.md` | `skills/{name}/SKILL.md` |
-| Built-in | `code`, `cad`, `claw`, `review` | `github`, `web`, `report`, `research-stock`, `market-narratives`, `create-skill` |
+| Built-in | `code`, `cad`, `claw`, `game`, `review` | `github`, `web`, `report`, `research-stock`, `market-narratives`, `create-skill` |
 | Chosen | Once, at startup | Any time, per turn |
 | Selected by | `-r`, `klein claw`, `klein review` | `ReadSkill`, `/<skill>`, `schedules[].skill` |
 | Listed in `/list` | No | Yes |
@@ -737,7 +761,7 @@ session:
 ```
 $ klein -r report
 Error: "report" is a skill, not a role — roles start a session, skills are used
-within one (roles: cad, claw, code, review)
+within one (roles: cad, claw, code, game, review)
 ```
 
 Both kinds are searched in the same priority order (last wins), with `roles` or

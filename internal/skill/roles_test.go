@@ -12,6 +12,7 @@ import (
 const (
 	roleCAD  = "cad"
 	roleClaw = "claw"
+	roleGame = "game"
 )
 
 // writeDef writes a definition file (ROLE.md or SKILL.md) for one named
@@ -28,16 +29,16 @@ func writeDef(t *testing.T, dir, name, fileName, body string) {
 	}
 }
 
-// The four built-in roles are the session entry points: -r for code/cad,
+// The built-in roles are the session entry points: -r for code/cad/game,
 // the gateway for claw, and `klein review` for review.
-func TestLoadBuiltinRoles_AreTheFourEntryPoints(t *testing.T) {
+func TestLoadBuiltinRoles_AreTheEntryPoints(t *testing.T) {
 	t.Parallel()
 
 	roles, err := LoadBuiltinRoles()
 	if err != nil {
 		t.Fatalf("LoadBuiltinRoles: %v", err)
 	}
-	for _, want := range []string{"code", roleClaw, roleCAD, "review"} {
+	for _, want := range []string{"code", roleClaw, roleCAD, roleGame, "review"} {
 		r, ok := roles[want]
 		if !ok {
 			t.Errorf("built-in role %q missing", want)
@@ -157,7 +158,7 @@ func TestBuildSkillCatalog_ExcludesRoles(t *testing.T) {
 	}
 	catalog := BuildSkillCatalog(defs)
 
-	for _, role := range []string{"code", roleClaw, roleCAD, "review"} {
+	for _, role := range []string{"code", roleClaw, roleCAD, roleGame, "review"} {
 		if containsEntry(catalog, role) {
 			t.Errorf("catalog should not list the %q role:\n%s", role, catalog)
 		}
@@ -190,9 +191,42 @@ func TestNamesPermitting_SortedStartupOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := NamesPermitting(defs, ModeStartup)
-	want := []string{roleCAD, roleClaw, "code", "review"}
+	want := []string{roleCAD, roleClaw, "code", roleGame, "review"}
 	if !slices.Equal(got, want) {
 		t.Errorf("NamesPermitting(startup) = %v, want %v", got, want)
+	}
+}
+
+// The game role acts on a live game account through nautilus-mcp, and is
+// written for small models. Its tools are a hard cap — no shell, no file
+// edits — and the cap must keep the one tool the whole prompt is built on.
+// An empty Tools would silently mean "every tool".
+func TestGameRole_HardCapsItsTools(t *testing.T) {
+	t.Parallel()
+
+	roles, err := LoadBuiltinRoles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	game := roles[roleGame]
+	if game == nil {
+		t.Fatal("game role missing")
+	}
+	if len(game.Tools) == 0 {
+		t.Fatal("game role must declare a hard `tools:` cap")
+	}
+	for _, want := range []string{"nautilus_run", "android_observe"} {
+		if !slices.Contains(game.Tools, want) {
+			t.Errorf("game role's tools cap lacks %q: %v", want, game.Tools)
+		}
+	}
+	for _, banned := range []string{"Bash", "Write", "Edit", "MultiEdit", "ToolSearch"} {
+		if slices.Contains(game.Tools, banned) {
+			t.Errorf("game role's tools cap must not include %q", banned)
+		}
+	}
+	if !game.Permits(ModeStartup) || game.Permits(ModeSubagent) {
+		t.Errorf("game role should be startup-only, got modes %v", game.Modes)
 	}
 }
 

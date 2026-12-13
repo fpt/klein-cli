@@ -478,6 +478,7 @@ the gateway's `/<skill>`, or `schedules[].skill`. Passing a skill to `-r` is an 
 **Built-in Embedded Roles** (`internal/skill/roles/*/ROLE.md`):
 - `code` - Comprehensive coding assistant for all development tasks (default)
 - `cad` - Fusion / KiCad / Blender CAD and EDA work
+- `game` - Call of Dragons through nautilus-mcp (hard tool cap)
 - `claw` - Messaging assistant with memory (used by the gateway)
 - `review` - AI code review (used by `klein review`)
 

@@ -861,6 +861,7 @@ Instructions:
 - `code` - Comprehensive coding assistant for all development tasks (default)
 - `cad` - Fusion / KiCad / Blender CAD and EDA work; finds app MCP tools via ToolSearch
 - `claw` - Personal AI assistant for messaging platforms with memory (used by the gateway)
+- `game` - Plays Call of Dragons through nautilus-mcp's `nautilus_run` commands; hard `tools:` cap (no shell, no file edits)
 - `review` - AI code review (used by `klein review`)
 
 **Built-in Embedded Skills** (`internal/skill/skills/*/SKILL.md`) — task capabilities:

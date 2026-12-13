@@ -146,3 +146,16 @@ func TestAdvisorInjectsTaskState(t *testing.T) {
 		t.Errorf("task state not in the situation message: %v", last)
 	}
 }
+
+// The final iteration's conclude message still carries the list, so the
+// answer can report what is done and what is not.
+func TestAdvisorInjectsTaskStateOnLastIteration(t *testing.T) {
+	t.Parallel()
+	st := state.NewMessageState()
+	adv := NewIterationAdvisor(nil).WithTaskState(func() string { return "Tasks (0 of 1 done):\n  [ ] 1 x" })
+	adv.InjectMessage(st, 9, 10)
+	last := st.GetLastMessage()
+	if last == nil || !strings.Contains(last.Content(), "Conclude") || !strings.Contains(last.Content(), "[ ] 1 x") {
+		t.Errorf("last-iteration message lacks the task list: %v", last)
+	}
+}

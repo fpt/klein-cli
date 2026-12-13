@@ -352,12 +352,24 @@ func (m *TaskToolManager) handleUpdate(ctx context.Context, args message.ToolArg
 		task.Description = desc
 	}
 
-	// add_blocked_by: add new blockers
+	// Validate every dependency ID before changing anything, so a rejected
+	// update leaves the list exactly as it was.
 	existing := indexByID(items)
-	for _, bid := range toStringSlice(args["add_blocked_by"]) {
+	addBlockedBy := toStringSlice(args["add_blocked_by"])
+	addBlocks := toStringSlice(args["add_blocks"])
+	for _, bid := range addBlockedBy {
 		if _, ok := existing[bid]; !ok {
 			return message.NewToolResultError(fmt.Sprintf("add_blocked_by task %q not found", bid)), nil
 		}
+	}
+	for _, fid := range addBlocks {
+		if _, ok := existing[fid]; !ok {
+			return message.NewToolResultError(fmt.Sprintf("add_blocks task %q not found", fid)), nil
+		}
+	}
+
+	// add_blocked_by: add new blockers
+	for _, bid := range addBlockedBy {
 		task.BlockedBy = appendUnique(task.BlockedBy, bid)
 		// reverse link
 		for i, it := range items {
@@ -368,10 +380,7 @@ func (m *TaskToolManager) handleUpdate(ctx context.Context, args message.ToolArg
 	}
 
 	// add_blocks: this task blocks others
-	for _, fid := range toStringSlice(args["add_blocks"]) {
-		if _, ok := existing[fid]; !ok {
-			return message.NewToolResultError(fmt.Sprintf("add_blocks task %q not found", fid)), nil
-		}
+	for _, fid := range addBlocks {
 		task.Blocks = appendUnique(task.Blocks, fid)
 		// reverse link
 		for i, it := range items {

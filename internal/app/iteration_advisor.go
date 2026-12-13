@@ -53,11 +53,23 @@ func (a *IterationAdvisor) WithTaskState(render func() string) *IterationAdvisor
 	return a
 }
 
+func (a *IterationAdvisor) renderTaskState() string {
+	if a.taskState == nil {
+		return ""
+	}
+	return a.taskState()
+}
+
 func (a *IterationAdvisor) InjectMessage(state domain.State, curIter, iterLimit int) {
 	// Shortcut for last iteration message
 	if curIter >= iterLimit-1 {
 		systemMessage := fmt.Sprintf("IMPORTANT: This is iteration %d/%d. Conclude your response based on the knowledge so far.",
 			curIter, iterLimit)
+		// The list matters most here: the final answer should report which
+		// tasks are done and which are not.
+		if s := a.renderTaskState(); s != "" {
+			systemMessage += "\n" + s
+		}
 		state.AddMessage(message.NewSituationSystemMessage(systemMessage))
 		return
 	}
@@ -83,10 +95,8 @@ func (a *IterationAdvisor) InjectMessage(state domain.State, curIter, iterLimit 
 			messages = append(messages, s)
 		}
 	}
-	if a.taskState != nil {
-		if s := a.taskState(); s != "" {
-			messages = append(messages, s)
-		}
+	if s := a.renderTaskState(); s != "" {
+		messages = append(messages, s)
 	}
 
 	// if the last message is a tool response, we prepend a special system message

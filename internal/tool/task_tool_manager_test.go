@@ -407,3 +407,26 @@ func extractID(t *testing.T, out string) string {
 	}
 	return strings.Fields(strings.SplitN(parts[1], ":", 2)[0])[0]
 }
+
+// A rejected update must not leave half-applied dependency links behind.
+func TestTaskUpdate_InvalidDependencyChangesNothing(t *testing.T) {
+	for _, field := range []string{"add_blocked_by", "add_blocks"} {
+		t.Run(field, func(t *testing.T) {
+			m := newTestTaskManager()
+			idA := extractID(t, callTask(t, m, "TaskCreate", message.ToolArgumentValues{"subject": "A"}))
+			idB := extractID(t, callTask(t, m, "TaskCreate", message.ToolArgumentValues{"subject": "B"}))
+
+			out := callTask(t, m, "TaskUpdate", message.ToolArgumentValues{
+				"id":  idB,
+				field: []interface{}{idA, "99"},
+			})
+			if !strings.Contains(out, "not found") {
+				t.Fatalf("expected not found, got: %s", out)
+			}
+			a, b := taskByID(t, m, idA), taskByID(t, m, idB)
+			if len(a.Blocks)+len(a.BlockedBy)+len(b.Blocks)+len(b.BlockedBy) != 0 {
+				t.Errorf("rejected update changed links: A=%+v B=%+v", a, b)
+			}
+		})
+	}
+}

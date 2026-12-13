@@ -83,12 +83,25 @@ func NewInMemoryTaskRepository() *InMemoryTaskRepository {
 	}
 }
 
+// cloneTaskItems copies items deeply enough that a caller can modify the
+// result — including each item's BlockedBy/Blocks — without touching the
+// stored list. Changes reach the repository only through SetItems.
+func cloneTaskItems(items []TaskItem) []TaskItem {
+	out := make([]TaskItem, len(items))
+	for i, it := range items {
+		it.BlockedBy = append([]string(nil), it.BlockedBy...)
+		it.Blocks = append([]string(nil), it.Blocks...)
+		out[i] = it
+	}
+	return out
+}
+
 // FileTaskRepository methods
 
 func (r *FileTaskRepository) GetItems() []TaskItem {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return r.store.Items
+	return cloneTaskItems(r.store.Items)
 }
 
 func (r *FileTaskRepository) SetItems(items []TaskItem) {
@@ -146,7 +159,7 @@ func (r *FileTaskRepository) Save() error {
 func (r *InMemoryTaskRepository) GetItems() []TaskItem {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return r.store.Items
+	return cloneTaskItems(r.store.Items)
 }
 
 func (r *InMemoryTaskRepository) SetItems(items []TaskItem) {

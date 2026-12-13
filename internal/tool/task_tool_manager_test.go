@@ -432,3 +432,78 @@ func TestTaskUpdate_InvalidDependencyChangesNothing(t *testing.T) {
 		})
 	}
 }
+
+// A self-link or a cycle would leave its tasks permanently unable to start,
+// so TaskUpdate rejects it and changes nothing. IDs are sequential: 1, 2, 3.
+func TestTaskUpdate_RejectsSelfDependencyAndCycles(t *testing.T) {
+	t.Parallel()
+	const (
+		blockedBy = "add_blocked_by"
+		blocks    = "add_blocks"
+		cycle     = "cycle"
+	)
+	dep := func(id, field string, ids ...interface{}) message.ToolArgumentValues {
+		return message.ToolArgumentValues{"id": id, field: ids}
+	}
+	cases := []struct {
+		update message.ToolArgumentValues
+		name   string
+		want   string
+		setup  []message.ToolArgumentValues
+	}{
+		{name: "self blocked_by", update: dep("1", blockedBy, "1"), want: "itself"},
+		{name: "self blocks", update: dep("1", blocks, "1"), want: "itself"},
+		{
+			name:   "two-task cycle",
+			setup:  []message.ToolArgumentValues{dep("2", blockedBy, "1")},
+			update: dep("1", blockedBy, "2"),
+			want:   cycle,
+		},
+		{
+			name:   "three-task cycle via add_blocks",
+			setup:  []message.ToolArgumentValues{dep("2", blockedBy, "1"), dep("3", blockedBy, "2")},
+			update: dep("3", blocks, "1"),
+			want:   cycle,
+		},
+		{
+			name:   "cycle formed within one update",
+			update: message.ToolArgumentValues{"id": "1", blockedBy: []interface{}{"2"}, blocks: []interface{}{"2"}},
+			want:   cycle,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := newTestTaskManager()
+			for _, subject := range []string{"A", "B", "C"} {
+				callTask(t, m, "TaskCreate", message.ToolArgumentValues{"subject": subject})
+			}
+			for _, args := range tc.setup {
+				if out := callTask(t, m, "TaskUpdate", args); !strings.HasPrefix(out, "PASS") {
+					t.Fatalf("setup %v failed: %s", args, out)
+				}
+			}
+			before := fmt.Sprintf("%+v", m.taskRepository.GetItems())
+			if out := callTask(t, m, "TaskUpdate", tc.update); !strings.Contains(out, tc.want) {
+				t.Fatalf("expected %q error, got: %s", tc.want, out)
+			}
+			if after := fmt.Sprintf("%+v", m.taskRepository.GetItems()); after != before {
+				t.Errorf("rejected update changed the list:\nbefore %s\nafter  %s", before, after)
+			}
+		})
+	}
+}
+
+// A dependency that does not close a loop (a diamond) is still accepted.
+func TestTaskUpdate_AcceptsAcyclicDiamond(t *testing.T) {
+	t.Parallel()
+	m := newTestTaskManager()
+	callTask(t, m, "TaskCreate", message.ToolArgumentValues{"subject": "A"})
+	callTask(t, m, "TaskCreate", message.ToolArgumentValues{"subject": "B", "blocked_by": []interface{}{"1"}})
+	callTask(t, m, "TaskCreate", message.ToolArgumentValues{"subject": "C", "blocked_by": []interface{}{"1"}})
+	callTask(t, m, "TaskCreate", message.ToolArgumentValues{"subject": "D", "blocked_by": []interface{}{"2"}})
+	out := callTask(t, m, "TaskUpdate", message.ToolArgumentValues{"id": "4", "add_blocked_by": []interface{}{"3"}})
+	if !strings.HasPrefix(out, "PASS") {
+		t.Fatalf("acyclic dependency rejected: %s", out)
+	}
+}

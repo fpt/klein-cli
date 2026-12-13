@@ -12,6 +12,8 @@ func TestTaskTrackingSetting(t *testing.T) {
 	}
 	for _, mode := range []string{"", TaskTrackingDeferred, TaskTrackingPreload, TaskTrackingOff} {
 		s := GetDefaultSettings()
+		// appserver needs no API key or model, so this checks only the setting.
+		s.LLM.Backend = BackendAppServer
 		s.Tools.TaskTracking = mode
 		if err := ValidateSettings(s); err != nil {
 			t.Errorf("%q rejected: %v", mode, err)

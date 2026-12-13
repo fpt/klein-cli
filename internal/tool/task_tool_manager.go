@@ -367,6 +367,19 @@ func (m *TaskToolManager) handleUpdate(ctx context.Context, args message.ToolArg
 			return message.NewToolResultError(fmt.Sprintf("add_blocks task %q not found", fid)), nil
 		}
 	}
+	// A self-link or a cycle would leave every task on it unable to start
+	// (checkBlockers waits on a blocker that can never complete first).
+	waits := waitGraph(items)
+	for _, e := range dependencyEdges(id, addBlockedBy, addBlocks) {
+		if e.task == e.waitsOn {
+			return message.NewToolResultError(fmt.Sprintf("task %q cannot depend on itself", e.task)), nil
+		}
+		if reaches(waits, e.waitsOn, e.task) {
+			msg := fmt.Sprintf("task %q waiting on %q would create a dependency cycle", e.task, e.waitsOn)
+			return message.NewToolResultError(msg), nil
+		}
+		waits[e.task] = append(waits[e.task], e.waitsOn)
+	}
 
 	// add_blocked_by: add new blockers
 	for _, bid := range addBlockedBy {
@@ -451,6 +464,53 @@ func nextID(items []TaskItem) string {
 		}
 	}
 	return strconv.Itoa(highest + 1)
+}
+
+// waitEdge says task cannot start until waitsOn completes.
+type waitEdge struct{ task, waitsOn string }
+
+// dependencyEdges lists the waits-on edges a TaskUpdate of id would add.
+func dependencyEdges(id string, addBlockedBy, addBlocks []string) []waitEdge {
+	edges := make([]waitEdge, 0, len(addBlockedBy)+len(addBlocks))
+	for _, bid := range addBlockedBy {
+		edges = append(edges, waitEdge{task: id, waitsOn: bid})
+	}
+	for _, fid := range addBlocks {
+		edges = append(edges, waitEdge{task: fid, waitsOn: id})
+	}
+	return edges
+}
+
+// waitGraph maps each task ID to the IDs it waits on. Blocks is read too, so
+// a list whose two sides disagree is still checked against every link.
+func waitGraph(items []TaskItem) map[string][]string {
+	g := make(map[string][]string, len(items))
+	for _, it := range items {
+		g[it.ID] = append(g[it.ID], it.BlockedBy...)
+		for _, b := range it.Blocks {
+			g[b] = append(g[b], it.ID)
+		}
+	}
+	return g
+}
+
+// reaches reports whether from waits, directly or transitively, on to.
+func reaches(g map[string][]string, from, to string) bool {
+	seen := map[string]bool{}
+	stack := []string{from}
+	for len(stack) > 0 {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if n == to {
+			return true
+		}
+		if seen[n] {
+			continue
+		}
+		seen[n] = true
+		stack = append(stack, g[n]...)
+	}
+	return false
 }
 
 func indexByID(items []TaskItem) map[string]int {

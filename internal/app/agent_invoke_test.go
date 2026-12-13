@@ -41,7 +41,7 @@ func newTestAgent(t *testing.T) *Agent {
 	llmClient := &mockAgentToolCallingLLM{}
 	workingDir := "/tmp/test"
 
-	todoManager := tool.NewTodoToolManager(workingDir)
+	taskManager := tool.NewInMemoryTaskToolManager()
 	fsConfig := infra.DefaultFileSystemConfig(workingDir)
 	fsRepo := infra.NewOSFilesystemRepository()
 	filesystemManager := tool.NewFileSystemToolManager(fsRepo, fsConfig, workingDir)
@@ -50,7 +50,7 @@ func newTestAgent(t *testing.T) *Agent {
 	searchManager := tool.NewSearchToolManager(tool.SearchConfig{WorkingDir: workingDir})
 	webManager := tool.NewWebToolManager()
 
-	allManagers := tool.NewCompositeToolManager(todoManager, filesystemManager, bashManager, searchManager, webManager)
+	allManagers := tool.NewCompositeToolManager(taskManager, filesystemManager, bashManager, searchManager, webManager)
 
 	skills := skill.DefinitionMap{
 		"code": &skill.Definition{
@@ -59,7 +59,7 @@ func newTestAgent(t *testing.T) *Agent {
 		},
 		"respond": &skill.Definition{
 			Name:    "respond",
-			Preload: []string{"Read", "Glob", "TodoWrite"},
+			Preload: []string{catToolRead, catToolGlob, toolTaskCreate},
 			Content: "Respond skill",
 		},
 	}
@@ -67,7 +67,7 @@ func newTestAgent(t *testing.T) *Agent {
 	return &Agent{
 		llmClient:       llmClient,
 		allToolManagers: allManagers,
-		todoToolManager: todoManager,
+		taskToolManager: taskManager,
 		sharedState:     state.NewMessageState(),
 		workingDir:      workingDir,
 		definitions:     skills,

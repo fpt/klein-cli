@@ -1,7 +1,7 @@
 ---
 name: cad
 description: CAD and EDA assistant for Autodesk Fusion, KiCad, and Blender — scripting their Python APIs, driving their CLIs, and working with project files.
-allowed-tools: Read, Write, Edit, MultiEdit, LS, Glob, Grep, Bash, TodoWrite, TodoRead, WebFetch, WebSearch, AskUserQuestion
+allowed-tools: Read, Write, Edit, MultiEdit, LS, Glob, Grep, Bash, WebFetch, WebSearch, AskUserQuestion
 argument-hint: "Describe the CAD/EDA task"
 modes: [startup, subagent]
 ---
@@ -80,8 +80,7 @@ the running application. So either:
   not reachable, say so with the output. Never describe a model change you did
   not confirm happened.
 - Reference files as "path/to/board.kicad_pcb:123" when pointing at a line.
-- Be concise. Use TodoWrite for multi-step builds (5 items or fewer) and keep
-  one item in progress at a time.
+- Be concise.
 
 Project Guide (optional):
 @AGENTS.md

@@ -106,25 +106,6 @@ func (c *UserConfig) GetProjectToolResultsDir(projectPath string) (string, error
 	return toolResultsDir, nil
 }
 
-// GetProjectTodoFile returns the todo file path for a specific project
-func (c *UserConfig) GetProjectTodoFile(projectPath string) (string, error) {
-	projectDir, err := c.GetProjectDataDir(projectPath)
-	if err != nil {
-		return "", err
-	}
-
-	return filepath.Join(projectDir, "todos.json"), nil
-}
-
-// GetProjectTaskFile returns the task file path for a specific project
-func (c *UserConfig) GetProjectTaskFile(projectPath string) (string, error) {
-	projectDir, err := c.GetProjectDataDir(projectPath)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(projectDir, "tasks.json"), nil
-}
-
 // GetProjectSessionFile returns the legacy single-session file path for a
 // project. Sessions now live one-file-per-run under GetProjectSessionsDir; this
 // path is only still consulted so an existing conversation survives the upgrade

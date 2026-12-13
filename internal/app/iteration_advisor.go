@@ -20,6 +20,7 @@ type IterationAdvisor struct {
 	toolState    domain.ToolStateProvider // optional; nil if no state tracking needed
 	routingHint  string                   // injected once at iteration 0 by SkillsRouter
 	deferredHint string                   // ToolSearch catalog; injected once at iteration 0
+	taskState    func() string            // the run's own task list, rendered; nil = none
 }
 
 // NewIterationAdvisor creates a new IterationAdvisor.
@@ -43,11 +44,32 @@ func (a *IterationAdvisor) WithDeferredHint(hint string) *IterationAdvisor {
 	return a
 }
 
+// WithTaskState attaches the run's task list. It is rendered on every
+// iteration, so the model sees the current list without reading it back, and
+// a session with no list (render returns "") pays nothing. Each run passes its
+// own: a subagent's list is not its parent's.
+func (a *IterationAdvisor) WithTaskState(render func() string) *IterationAdvisor {
+	a.taskState = render
+	return a
+}
+
+func (a *IterationAdvisor) renderTaskState() string {
+	if a.taskState == nil {
+		return ""
+	}
+	return a.taskState()
+}
+
 func (a *IterationAdvisor) InjectMessage(state domain.State, curIter, iterLimit int) {
 	// Shortcut for last iteration message
 	if curIter >= iterLimit-1 {
 		systemMessage := fmt.Sprintf("IMPORTANT: This is iteration %d/%d. Conclude your response based on the knowledge so far.",
 			curIter, iterLimit)
+		// The list matters most here: the final answer should report which
+		// tasks are done and which are not.
+		if s := a.renderTaskState(); s != "" {
+			systemMessage += "\n" + s
+		}
 		state.AddMessage(message.NewSituationSystemMessage(systemMessage))
 		return
 	}
@@ -72,6 +94,9 @@ func (a *IterationAdvisor) InjectMessage(state domain.State, curIter, iterLimit 
 		if s := a.toolState.GetToolState(); s != "" {
 			messages = append(messages, s)
 		}
+	}
+	if s := a.renderTaskState(); s != "" {
+		messages = append(messages, s)
 	}
 
 	// if the last message is a tool response, we prepend a special system message

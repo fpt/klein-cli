@@ -153,7 +153,6 @@ The system uses constructor injection for clean testability and modularity:
 func createAgent(cfg *config.Config, writer io.Writer) (*app.Agent, error) {
     // Create tool managers
     universalManager := tool.NewCompositeToolManager(
-        tool.NewTodoToolManager(todoRepo),
         tool.NewFileSystemToolManager(fsRepo, cfg.FileSystem),
         tool.NewBashToolManager(),
     )

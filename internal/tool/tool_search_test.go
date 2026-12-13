@@ -202,3 +202,52 @@ func TestDeferredDelegatesCall(t *testing.T) {
 		t.Errorf("no-match: %q err %q", res.Text, res.Error)
 	}
 }
+
+// Loading one member of a family loads the whole family, whether by keyword
+// or by name; Activate loads tools without a search.
+func TestDeferredFamilyLoadsTogether(t *testing.T) {
+	t.Parallel()
+	newDeferred := func() *DeferredToolManager {
+		d := NewDeferredToolManager(newFakeManager(
+			fakeTool{"Read", "Read a file"},
+			fakeTool{"TaskCreate", "Add a task to this session's task list"},
+			fakeTool{"TaskUpdate", "Update a task's status"},
+			fakeTool{"WebFetch", "Fetch a webpage"},
+		))
+		d.AddFamily(TaskToolNames...)
+		return d
+	}
+	for name, query := range map[string]string{"keyword": "update status", "select": "select:TaskCreate"} {
+		d := newDeferred()
+		res := d.handleSearch(message.ToolArgumentValues{"query": query})
+		if res.Error != "" {
+			t.Fatalf("%s: %s", name, res.Error)
+		}
+		exposed := d.GetTools()
+		for _, n := range TaskToolNames {
+			if _, ok := exposed[message.ToolName(n)]; !ok {
+				t.Errorf("%s search: %s not loaded with its family; exposed %v", name, n, keys(exposed))
+			}
+		}
+		if _, ok := exposed["WebFetch"]; ok {
+			t.Errorf("%s search loaded an unrelated tool", name)
+		}
+	}
+
+	d := newDeferred()
+	if _, ok := d.GetTools()["TaskCreate"]; ok {
+		t.Fatal("task tools must start deferred")
+	}
+	d.Activate(TaskToolNames...)
+	if _, ok := d.GetTools()["TaskUpdate"]; !ok || !d.IsActive("TaskCreate") {
+		t.Error("Activate did not load the family")
+	}
+}
+
+func keys(m map[message.ToolName]message.Tool) []string {
+	var out []string
+	for k := range m {
+		out = append(out, string(k))
+	}
+	return out
+}

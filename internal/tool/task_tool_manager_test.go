@@ -410,8 +410,10 @@ func extractID(t *testing.T, out string) string {
 
 // A rejected update must not leave half-applied dependency links behind.
 func TestTaskUpdate_InvalidDependencyChangesNothing(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"add_blocked_by", "add_blocks"} {
 		t.Run(field, func(t *testing.T) {
+			t.Parallel()
 			m := newTestTaskManager()
 			idA := extractID(t, callTask(t, m, "TaskCreate", message.ToolArgumentValues{"subject": "A"}))
 			idB := extractID(t, callTask(t, m, "TaskCreate", message.ToolArgumentValues{"subject": "B"}))

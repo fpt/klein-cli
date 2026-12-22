@@ -41,19 +41,35 @@ type AnthropicCore struct {
 
 // NewAnthropicCore creates a new Anthropic core with shared resources
 func NewAnthropicCore(model string) (*AnthropicCore, error) {
-	return NewAnthropicCoreWithTokens(model, 0, "") // 0 = use default
+	return NewAnthropicCoreWithTokens(model, 0, "", domain.LLMEndpoint{}) // 0 = use default
 }
 
-// NewAnthropicCoreWithTokens creates a new Anthropic core with configurable maxTokens and effort
-func NewAnthropicCoreWithTokens(model string, maxTokens int, effort string) (*AnthropicCore, error) {
-	apiKey := os.Getenv("ANTHROPIC_API_KEY")
-	if apiKey == "" {
-		return nil, fmt.Errorf("ANTHROPIC_API_KEY environment variable not set")
+// NewAnthropicCoreWithTokens creates a new Anthropic core with configurable
+// maxTokens and effort. ep points it at an Anthropic-compatible server and
+// picks the credential; the zero value is the Anthropic API with
+// $ANTHROPIC_API_KEY.
+func NewAnthropicCoreWithTokens(
+	model string, maxTokens int, effort string, ep domain.LLMEndpoint,
+) (*AnthropicCore, error) {
+	var opts []option.RequestOption
+	key := ep.APIKey
+	if ep.Isolated {
+		// Skip the SDK's ambient credentials (ANTHROPIC_API_KEY,
+		// ANTHROPIC_AUTH_TOKEN, profiles) so none reaches a foreign server.
+		opts = append(opts, option.WithoutEnvironmentDefaults())
+	} else if key == "" {
+		key = os.Getenv("ANTHROPIC_API_KEY")
+		if key == "" {
+			return nil, fmt.Errorf("ANTHROPIC_API_KEY environment variable not set")
+		}
 	}
-
-	client := anthropic.NewClient(
-		option.WithAPIKey(apiKey),
-	)
+	if key != "" {
+		opts = append(opts, option.WithAPIKey(key))
+	}
+	if ep.BaseURL != "" {
+		opts = append(opts, option.WithBaseURL(ep.BaseURL))
+	}
+	client := anthropic.NewClient(opts...)
 
 	if maxTokens <= 0 {
 		maxTokens = defaultMaxTokens
@@ -91,12 +107,14 @@ type AnthropicClient struct {
 
 // NewAnthropicClient creates a new Anthropic client with tool calling and thinking capabilities
 func NewAnthropicClient(model string) (domain.ToolCallingLLM, error) {
-	return NewAnthropicClientWithTokens(model, 0, "") // 0 = use default
+	return NewAnthropicClientWithTokens(model, 0, "", domain.LLMEndpoint{}) // 0 = use default
 }
 
 // NewAnthropicClientWithTokens creates a new Anthropic client with configurable maxTokens and effort
-func NewAnthropicClientWithTokens(model string, maxTokens int, effort string) (domain.ToolCallingLLM, error) {
-	core, err := NewAnthropicCoreWithTokens(model, maxTokens, effort)
+func NewAnthropicClientWithTokens(
+	model string, maxTokens int, effort string, ep domain.LLMEndpoint,
+) (domain.ToolCallingLLM, error) {
+	core, err := NewAnthropicCoreWithTokens(model, maxTokens, effort, ep)
 	if err != nil {
 		return nil, err
 	}

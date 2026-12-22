@@ -2,6 +2,8 @@ package openai
 
 import (
 	"testing"
+
+	"github.com/fpt/klein-cli/pkg/agent/domain"
 )
 
 // TestGetOpenAIModel pins the model-name policy: an empty name selects the
@@ -69,7 +71,7 @@ func TestGetModelCapabilities(t *testing.T) {
 }
 
 func TestNewOpenAIClient_NoAPIKey(t *testing.T) {
-	_, err := NewOpenAIClient(ModelLuna, 0, "")
+	_, err := NewOpenAIClient(ModelLuna, 0, "", domain.LLMEndpoint{})
 	if err == nil {
 		t.Skip("OPENAI_API_KEY is set in environment, skipping test")
 	}

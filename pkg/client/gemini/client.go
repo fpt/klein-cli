@@ -52,14 +52,27 @@ func apiVersion() string {
 
 // NewGeminiClient creates a new Gemini client with the specified model
 func NewGeminiClient(model string) (*GeminiClient, error) {
-	return NewGeminiClientWithTokens(model, 0, "") // 0 = use default
+	return NewGeminiClientWithTokens(model, 0, "", domain.LLMEndpoint{}) // 0 = use default
 }
 
-// NewGeminiClientWithTokens creates a new Gemini client with configurable maxTokens
-func NewGeminiClientWithTokens(model string, maxTokens int, effort string) (*GeminiClient, error) {
-	apiKey := os.Getenv("GEMINI_API_KEY")
-	if apiKey == "" {
-		return nil, fmt.Errorf("GEMINI_API_KEY environment variable not set")
+// NewGeminiClientWithTokens creates a new Gemini client with configurable
+// maxTokens. ep overrides the API endpoint and picks the credential; the zero
+// value is the Gemini API with $GEMINI_API_KEY.
+func NewGeminiClientWithTokens(
+	model string, maxTokens int, effort string, ep domain.LLMEndpoint,
+) (*GeminiClient, error) {
+	apiKey := ep.APIKey
+	switch {
+	case apiKey != "":
+	case ep.Isolated:
+		// genai falls back to GOOGLE_API_KEY / GEMINI_API_KEY when given no
+		// key, which would hand a Google credential to the foreign server.
+		return nil, fmt.Errorf("gemini with llm.base_url needs llm.api_key_env")
+	default:
+		apiKey = os.Getenv("GEMINI_API_KEY")
+		if apiKey == "" {
+			return nil, fmt.Errorf("GEMINI_API_KEY environment variable not set")
+		}
 	}
 
 	ctx := context.Background()
@@ -68,6 +81,7 @@ func NewGeminiClientWithTokens(model string, maxTokens int, effort string) (*Gem
 		Backend: genai.BackendGeminiAPI,
 		HTTPOptions: genai.HTTPOptions{
 			APIVersion: apiVersion(),
+			BaseURL:    ep.BaseURL,
 			// Retries are opt-in in the SDK: without RetryOptions a 503 or 429
 			// is a single attempt that fails the whole run. The zero value takes
 			// the SDK defaults (5 attempts, exponential backoff, retrying 408/

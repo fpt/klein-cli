@@ -96,9 +96,35 @@ The `claw` object configures the `klein claw` gateway; see
 |-------|------|---------|-------------|
 | `backend` | string | `"openai"` | Backend: `openai`, `anthropic`, `gemini`, `codex`, `appserver` |
 | `model` | string | *(backend-specific)* | Model name |
-| `base_url` | string | *(backend-specific)* | API base URL (OpenAI/Azure-compatible only) |
+| `base_url` | string | *(provider API)* | API endpoint for `openai`, `anthropic`, `gemini` — e.g. a local OpenAI-compatible server. Never sent the provider's own key (see below) |
+| `api_key_env` | string | — | **Name** of the environment variable holding the API key (not the key itself) |
 | `thinking` | bool | `true` | Enable thinking mode when model supports it |
 | `max_tokens` | int | `0` | Max response tokens; `0` = model default |
+
+**Local / OpenAI-compatible servers.** `openai` names the protocol, not the
+vendor: llama.cpp, vLLM and similar servers that speak the Chat Completions /
+Responses API work with it. (`appserver` is something else — a whole-agent
+server speaking the codex app-server JSON-RPC protocol.)
+
+```toml
+[llm]
+backend     = "openai"
+model       = "local-model"
+base_url    = "http://localhost:8080/v1"
+api_key_env = "LOCAL_LLM_API_KEY"   # omit for a server without auth
+```
+
+A `base_url` from settings marks the endpoint *isolated*: klein never reads
+the provider's ambient credentials for it (`OPENAI_API_KEY`, `OPENAI_ADMIN_KEY`,
+`OPENAI_ORG_ID`, `OPENAI_PROJECT_ID`, `OPENAI_CUSTOM_HEADERS`,
+`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, ...), so a real key in your
+environment cannot leak to the server. The only key sent is the one in the
+variable `api_key_env` names; without it, none (`gemini` refuses to start
+instead, since its SDK would fall back to `GEMINI_API_KEY`). A named variable
+that is unset is a startup error. Without `base_url`, `api_key_env` just
+replaces the provider's default key variable, and `$OPENAI_BASE_URL` keeps
+working as before. A `-b` flag resets the whole `[llm]` block, `base_url`
+and `api_key_env` included.
 
 **Default model per backend:**
 
@@ -1087,5 +1113,5 @@ sessions is migrated into `sessions/` on first use, keeping it resumable.
 | Limit tools for a skill | `allowed-tools` in `SKILL.md` frontmatter |
 | Add a safe bash command | `bash.whitelisted_commands` in settings TOML |
 | Increase iteration limit | `agent.max_iterations` in settings TOML |
-| Use an OpenAI-compatible endpoint | `llm.base_url` in settings TOML |
+| Use an OpenAI-compatible endpoint | `llm.base_url` (+ `llm.api_key_env`) in settings TOML |
 | Authorize an OAuth MCP server | `[mcp.<name>.oauth]` in settings TOML, then `klein mcp login <name>` |

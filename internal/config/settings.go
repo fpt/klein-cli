@@ -136,9 +136,9 @@ func (s *Settings) MCPServersWithAuthDir() []domain.MCPServerConfig {
 
 // LLMSettings contains LLM client configuration.
 type LLMSettings struct {
-	Backend   string `toml:"backend"`              // "openai", "anthropic", "gemini", "codex", or "appserver"
-	Model     string `toml:"model"`                // model name
-	BaseURL   string `toml:"base_url,omitempty"`   // optional API endpoint (OpenAI/Anthropic-compatible server)
+	Backend string `toml:"backend"`            // "openai", "anthropic", "gemini", "codex", or "appserver"
+	Model   string `toml:"model"`              // model name
+	BaseURL string `toml:"base_url,omitempty"` // optional API endpoint (OpenAI/Anthropic-compatible server)
 	// APIKeyEnv names the environment variable holding the API key (the
 	// variable's name, never the key). With base_url set, the provider's own
 	// key variable is never sent there: no api_key_env means no key.
@@ -796,6 +796,40 @@ const (
 // pointer to the new id rather than silently aliased.
 const backendACPRemoved = "acp"
 
+// defaultAPIKeyEnv is the variable each direct backend reads its key from when
+// llm.api_key_env does not name another.
+var defaultAPIKeyEnv = map[string]string{
+	"anthropic":    "ANTHROPIC_API_KEY",
+	DefaultBackend: "OPENAI_API_KEY",
+	"gemini":       "GEMINI_API_KEY",
+}
+
+// validateAPIKey fails fast on a key the client factory would not find. It
+// mirrors pkg/client's endpointFor: api_key_env, when set, is the only source;
+// a base_url from settings never falls back to the provider's own variable
+// (so no key at all is fine there, except for gemini, whose SDK would read
+// GEMINI_API_KEY anyway); otherwise the provider's variable is required.
+func validateAPIKey(llm LLMSettings) error {
+	defaultEnv, direct := defaultAPIKeyEnv[llm.Backend]
+	switch {
+	case !direct:
+		return nil // app-server backends manage their own auth
+	case llm.APIKeyEnv != "":
+		if os.Getenv(llm.APIKeyEnv) == "" {
+			return fmt.Errorf("llm.api_key_env names %s, which is not set", llm.APIKeyEnv)
+		}
+	case llm.BaseURL != "":
+		if llm.Backend == "gemini" {
+			return errors.New("gemini with llm.base_url needs llm.api_key_env")
+		}
+	default:
+		if os.Getenv(defaultEnv) == "" {
+			return fmt.Errorf("%s API key is required (set %s, or llm.api_key_env)", llm.Backend, defaultEnv)
+		}
+	}
+	return nil
+}
+
 // GetDefaultLLMSettingsForBackend returns default LLM settings for a specific backend
 func GetDefaultLLMSettingsForBackend(backend string) LLMSettings {
 	switch backend {
@@ -888,11 +922,13 @@ func ValidateSettings(settings *Settings) error {
 			"unsupported LLM backend: %s — renamed to %q. \"ACP\" is ambiguous: klein speaks the "+
 				"codex-app-server protocol, not the agentclientprotocol.com standard. "+
 				"Rename llm.backend and the \"acp\" settings block to \"appserver\"",
-			settings.LLM.Backend, BackendAppServer)
+			settings.LLM.Backend, BackendAppServer,
+		)
 	default:
 		return fmt.Errorf(
 			"unsupported LLM backend: %s (must be 'openai', 'anthropic', 'gemini', 'codex', or 'appserver')",
-			settings.LLM.Backend)
+			settings.LLM.Backend,
+		)
 	}
 
 	switch settings.Tools.TaskTracking {
@@ -912,28 +948,12 @@ func ValidateSettings(settings *Settings) error {
 		return fmt.Errorf(
 			"invalid effort %q (must be empty or one of %v; actual support is model-dependent, "+
 				"e.g. gpt-5.6-luna accepts none/low/medium/high/xhigh but not minimal)",
-			settings.LLM.Effort, ValidEfforts)
+			settings.LLM.Effort, ValidEfforts,
+		)
 	}
 
-	if settings.LLM.Backend == "anthropic" {
-		// Check environment variable for API key
-		if os.Getenv("ANTHROPIC_API_KEY") == "" {
-			return fmt.Errorf("Anthropic API key is required (set ANTHROPIC_API_KEY environment variable)")
-		}
-	}
-
-	if settings.LLM.Backend == "openai" {
-		// Check environment variable for API key
-		if os.Getenv("OPENAI_API_KEY") == "" {
-			return fmt.Errorf("OpenAI API key is required (set OPENAI_API_KEY environment variable)")
-		}
-	}
-
-	if settings.LLM.Backend == "gemini" {
-		// Check environment variable for API key
-		if os.Getenv("GEMINI_API_KEY") == "" {
-			return fmt.Errorf("Gemini API key is required (set GEMINI_API_KEY environment variable)")
-		}
+	if err := validateAPIKey(settings.LLM); err != nil {
+		return err
 	}
 
 	// Validate Agent settings

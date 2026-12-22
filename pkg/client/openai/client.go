@@ -65,21 +65,14 @@ type OpenAIClient struct {
 // NewOpenAIClient creates a new OpenAI client with configurable maxTokens and
 // reasoning effort. maxTokens = 0 means default; effort = "" means
 // defaultReasoningEffort. effort is one of: none, minimal, low, medium, high,
-// xhigh, max; it is clamped to a level the model accepts.
-func NewOpenAIClient(model string, maxTokens int, effort string) (*OpenAIClient, error) {
-	apiKey := os.Getenv("OPENAI_API_KEY")
-	if apiKey == "" {
-		return nil, fmt.Errorf("OPENAI_API_KEY environment variable not set")
+// xhigh, max; it is clamped to a level the model accepts. ep points the client
+// at an OpenAI-compatible server (a local llama.cpp, vLLM, ...) and picks the
+// credential; the zero value is the OpenAI API with $OPENAI_API_KEY.
+func NewOpenAIClient(model string, maxTokens int, effort string, ep domain.LLMEndpoint) (*OpenAIClient, error) {
+	opts, err := endpointOptions(ep)
+	if err != nil {
+		return nil, err
 	}
-
-	// Setup client options
-	opts := []option.RequestOption{option.WithAPIKey(apiKey)}
-
-	// Support custom base URL (for Azure OpenAI, etc.)
-	if baseURL := os.Getenv("OPENAI_BASE_URL"); baseURL != "" {
-		opts = append(opts, option.WithBaseURL(baseURL))
-	}
-
 	client := openai.NewClient(opts...)
 
 	// Validate and map model name
@@ -124,6 +117,39 @@ func parseReasoningEffort(effort string) shared.ReasoningEffort {
 	default:
 		return defaultReasoningEffort
 	}
+}
+
+// endpointOptions turns ep into request options. The SDK's NewClient prepends
+// defaults read from OPENAI_* variables before these apply, so an isolated
+// endpoint has to undo each one that would reach the wire; the key goes last
+// because it also re-arms the SDK's own auth header.
+func endpointOptions(ep domain.LLMEndpoint) ([]option.RequestOption, error) {
+	var opts []option.RequestOption
+	key := ep.APIKey
+	if ep.Isolated {
+		opts = append(opts,
+			option.WithAdminAPIKey(""), // an empty key sends no header
+			option.WithHeaderDel("OpenAI-Organization"),
+			option.WithHeaderDel("OpenAI-Project"),
+		)
+		for _, line := range strings.Split(os.Getenv("OPENAI_CUSTOM_HEADERS"), "\n") {
+			if name, _, ok := strings.Cut(line, ":"); ok {
+				opts = append(opts, option.WithHeaderDel(strings.TrimSpace(name)))
+			}
+		}
+	} else if key == "" {
+		key = os.Getenv("OPENAI_API_KEY")
+		if key == "" {
+			return nil, errors.New("OPENAI_API_KEY environment variable not set")
+		}
+	}
+	// Without an explicit URL the SDK default applies, which honors
+	// $OPENAI_BASE_URL (Azure OpenAI and the like).
+	if ep.BaseURL != "" {
+		opts = append(opts, option.WithBaseURL(ep.BaseURL))
+	}
+	// Empty when isolated without api_key_env: no Authorization header at all.
+	return append(opts, option.WithAPIKey(key)), nil
 }
 
 // NewOpenAIClientFromCore creates a new client instance from existing core (for factory pattern)

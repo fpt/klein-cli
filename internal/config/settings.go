@@ -138,7 +138,11 @@ func (s *Settings) MCPServersWithAuthDir() []domain.MCPServerConfig {
 type LLMSettings struct {
 	Backend   string `toml:"backend"`              // "openai", "anthropic", "gemini", "codex", or "appserver"
 	Model     string `toml:"model"`                // model name
-	BaseURL   string `toml:"base_url,omitempty"`   // optional provider base URL (OpenAI/Azure-compatible)
+	BaseURL   string `toml:"base_url,omitempty"`   // optional API endpoint (OpenAI/Anthropic-compatible server)
+	// APIKeyEnv names the environment variable holding the API key (the
+	// variable's name, never the key). With base_url set, the provider's own
+	// key variable is never sent there: no api_key_env means no key.
+	APIKeyEnv string `toml:"api_key_env,omitempty"`
 	Thinking  bool   `toml:"thinking,omitempty"`   // enable thinking mode
 	MaxTokens int    `toml:"max_tokens,omitempty"` // maximum tokens for model responses (0 = use model default)
 	// Effort sets the reasoning effort on every direct backend. Empty = backend

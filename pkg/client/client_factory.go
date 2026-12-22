@@ -2,6 +2,7 @@ package client
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/fpt/klein-cli/internal/config"
 	"github.com/fpt/klein-cli/pkg/agent/domain"
@@ -14,25 +15,52 @@ import (
 // unknown backends are rejected by config.ValidateSettings before reaching here.
 func NewLLMClient(settings config.LLMSettings) (domain.LLM, error) {
 	switch settings.Backend {
+	case "codex", "appserver":
+	default:
+		ep, err := endpointFor(settings)
+		if err != nil {
+			return nil, err
+		}
+		return newDirectClient(settings, ep)
+	}
+	// These are whole-agent backends routed via internal/agentbackend; this
+	// stub only satisfies domain.LLM for agent construction (Chat is never
+	// called).
+	return &agentStubLLM{backend: settings.Backend, model: settings.Model}, nil
+}
+
+// endpointFor resolves where a direct client talks and with which key. A
+// base_url from settings marks the endpoint isolated: the provider's own key
+// variables are never read for it, so pointing klein at a local server cannot
+// leak OPENAI_API_KEY there. api_key_env names the variable that holds the key
+// for such a server (or overrides the provider's default variable).
+func endpointFor(settings config.LLMSettings) (domain.LLMEndpoint, error) {
+	ep := domain.LLMEndpoint{BaseURL: settings.BaseURL, Isolated: settings.BaseURL != ""}
+	if name := settings.APIKeyEnv; name != "" {
+		ep.APIKey = os.Getenv(name)
+		if ep.APIKey == "" {
+			return ep, fmt.Errorf("llm.api_key_env names %s, which is not set", name)
+		}
+	}
+	return ep, nil
+}
+
+func newDirectClient(settings config.LLMSettings, ep domain.LLMEndpoint) (domain.LLM, error) {
+	switch settings.Backend {
 	case "anthropic", "claude":
-		c, err := anthropic.NewAnthropicClientWithTokens(settings.Model, settings.MaxTokens, settings.Effort)
+		c, err := anthropic.NewAnthropicClientWithTokens(settings.Model, settings.MaxTokens, settings.Effort, ep)
 		if err != nil {
 			return nil, fmt.Errorf("create anthropic client: %w", err)
 		}
 		return c, nil
 	case "gemini":
-		c, err := gemini.NewGeminiClientWithTokens(settings.Model, settings.MaxTokens, settings.Effort)
+		c, err := gemini.NewGeminiClientWithTokens(settings.Model, settings.MaxTokens, settings.Effort, ep)
 		if err != nil {
 			return nil, fmt.Errorf("create gemini client: %w", err)
 		}
 		return c, nil
-	case "codex", "appserver":
-		// These are whole-agent backends routed via internal/agentbackend; this
-		// stub only satisfies domain.LLM for agent construction (Chat is never
-		// called).
-		return &agentStubLLM{backend: settings.Backend, model: settings.Model}, nil
 	default:
-		c, err := openai.NewOpenAIClient(settings.Model, settings.MaxTokens, settings.Effort)
+		c, err := openai.NewOpenAIClient(settings.Model, settings.MaxTokens, settings.Effort, ep)
 		if err != nil {
 			return nil, fmt.Errorf("create openai client: %w", err)
 		}

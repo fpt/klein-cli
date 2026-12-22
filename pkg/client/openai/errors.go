@@ -3,6 +3,7 @@ package openai
 import (
 	"errors"
 	"fmt"
+	"unicode/utf8"
 
 	"github.com/openai/openai-go/v3"
 )
@@ -20,9 +21,18 @@ func withServerMessage(err error) error {
 	if !errors.As(err, &apiErr) || apiErr.Message == "" {
 		return err
 	}
-	msg := apiErr.Message
-	if len(msg) > maxServerMessage {
-		msg = msg[:maxServerMessage] + "…"
+	return fmt.Errorf("%w: %s", err, truncate(apiErr.Message, maxServerMessage))
+}
+
+// truncate caps s at max bytes, cutting on a rune boundary so the result
+// stays valid UTF-8 (server messages may be in any language).
+func truncate(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
 	}
-	return fmt.Errorf("%w: %s", err, msg)
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
 }

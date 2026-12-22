@@ -1,3 +1,5 @@
+// Package message defines the conversation messages klein passes between
+// the agent, its tools and the LLM clients.
 package message
 
 import (

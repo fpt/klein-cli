@@ -98,6 +98,7 @@ The `claw` object configures the `klein claw` gateway; see
 | `model` | string | *(backend-specific)* | Model name |
 | `base_url` | string | *(provider API)* | API endpoint for `openai`, `anthropic`, `gemini` — e.g. a local OpenAI-compatible server. Never sent the provider's own key (see below) |
 | `api_key_env` | string | — | **Name** of the environment variable holding the API key (not the key itself) |
+| `vision` | bool | `true` | `false` declares the model text-only: images (tool screenshots, pasted pictures) are replaced by a note saying they were omitted, instead of being sent to a server that rejects them |
 | `thinking` | bool | `true` | Enable thinking mode when model supports it |
 | `max_tokens` | int | `0` | Max response tokens; `0` = model default |
 
@@ -112,6 +113,7 @@ backend     = "openai"
 model       = "local-model"
 base_url    = "http://localhost:8080/v1"
 api_key_env = "LOCAL_LLM_API_KEY"   # omit for a server without auth
+vision      = false                 # only if the server cannot read images
 ```
 
 A `base_url` from settings marks the endpoint *isolated*: klein never reads

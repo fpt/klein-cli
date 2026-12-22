@@ -53,6 +53,9 @@ func (c *GeminiStructuredClient[T]) ChatWithStructure(ctx context.Context, messa
 	}
 
 	// Convert messages to Gemini format
+	if c.core.noImages {
+		messages = message.WithoutImages(messages)
+	}
 	geminiContents, systemInstruction := c.convertMessagesToGemini(messages)
 
 	// Create structured output configuration

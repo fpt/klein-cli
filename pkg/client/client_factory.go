@@ -21,13 +21,26 @@ func NewLLMClient(settings config.LLMSettings) (domain.LLM, error) {
 		if err != nil {
 			return nil, err
 		}
-		return newDirectClient(settings, ep)
+		c, err := newDirectClient(settings, ep)
+		if err != nil {
+			return nil, err
+		}
+		if settings.Vision != nil && !*settings.Vision {
+			if t, ok := c.(imageInputDisabler); ok {
+				t.DisableImageInput()
+			}
+		}
+		return c, nil
 	}
 	// These are whole-agent backends routed via internal/agentbackend; this
 	// stub only satisfies domain.LLM for agent construction (Chat is never
 	// called).
 	return &agentStubLLM{backend: settings.Backend, model: settings.Model}, nil
 }
+
+// imageInputDisabler is implemented by every direct client's core: it makes the
+// client replace images with a note (llm.vision = false).
+type imageInputDisabler interface{ DisableImageInput() }
 
 // endpointFor resolves where a direct client talks and with which key. A
 // base_url from settings marks the endpoint isolated: the provider's own key

@@ -143,8 +143,12 @@ type LLMSettings struct {
 	// variable's name, never the key). With base_url set, the provider's own
 	// key variable is never sent there: no api_key_env means no key.
 	APIKeyEnv string `toml:"api_key_env,omitempty"`
-	Thinking  bool   `toml:"thinking,omitempty"`   // enable thinking mode
-	MaxTokens int    `toml:"max_tokens,omitempty"` // maximum tokens for model responses (0 = use model default)
+	// Vision = false declares the model text-only: images (tool screenshots,
+	// pasted pictures) are replaced by a note saying they were omitted, instead
+	// of being sent to a server that rejects them. Unset = true.
+	Vision    *bool `toml:"vision,omitempty"`
+	Thinking  bool  `toml:"thinking,omitempty"`   // enable thinking mode
+	MaxTokens int   `toml:"max_tokens,omitempty"` // maximum tokens for model responses (0 = use model default)
 	// Effort sets the reasoning effort on every direct backend. Empty = backend
 	// default. Each client maps the ValidEfforts vocabulary onto what its model
 	// accepts: OpenAI reasoning effort, Anthropic output_config.effort, Gemini

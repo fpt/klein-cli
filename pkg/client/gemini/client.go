@@ -21,6 +21,8 @@ type GeminiCore struct {
 	model     string
 	maxTokens int
 	effort    string // klein reasoning effort, sent as thinkingLevel
+	// noImages is set for a model without image input (llm.vision = false).
+	noImages bool
 
 	// lastUsage is shared by all wrappers built from this core so token usage
 	// reported via the original client stays accurate even when per-invocation
@@ -153,6 +155,9 @@ func (c *GeminiClient) ConfigureModelSideCache(opts domain.ModelSideCacheOptions
 // Chat implements the basic LLM interface with thinking control
 func (c *GeminiClient) Chat(ctx context.Context, messages []message.Message, enableThinking bool, thinkingChan chan<- string) (message.Message, error) {
 	c.lastUsage = message.TokenUsage{}
+	if c.noImages {
+		messages = message.WithoutImages(messages)
+	}
 	// Convert internal messages to Gemini format
 	geminiContents := make([]*genai.Content, 0)
 	var systemInstruction *genai.Content
@@ -306,6 +311,9 @@ func (c *GeminiClient) IsToolCapable() bool {
 // ChatWithToolChoice implements ToolCallingLLM interface with tool manager integration
 func (c *GeminiClient) ChatWithToolChoice(ctx context.Context, messages []message.Message, toolChoice domain.ToolChoice, enableThinking bool, thinkingChan chan<- string) (message.Message, error) {
 	c.lastUsage = message.TokenUsage{}
+	if c.noImages {
+		messages = message.WithoutImages(messages)
+	}
 	geminiContents, systemInstruction := convertMessagesToGemini(messages)
 
 	// Prepare configuration
@@ -370,5 +378,8 @@ func (c *GeminiClient) ChatWithToolChoice(ctx context.Context, messages []messag
 
 // SupportsVision implements VisionLLM interface
 func (c *GeminiClient) SupportsVision() bool {
-	return getModelCapabilities(c.model).SupportsVision
+	return !c.noImages && getModelCapabilities(c.model).SupportsVision
 }
+
+// DisableImageInput marks the model as text-only (llm.vision = false).
+func (c *GeminiCore) DisableImageInput() { c.noImages = true }

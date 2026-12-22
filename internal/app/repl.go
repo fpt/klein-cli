@@ -372,10 +372,14 @@ func StartInteractiveMode(ctx context.Context, a *Agent, skillName string) {
 	fmt.Println("⌨️ Arrow keys to navigate; Tab for completion; Ctrl+R searches this session's input.")
 	fmt.Println(strings.Repeat("=", 60))
 
-	// On a fresh session inject project context then offer to import CC history.
+	// On a fresh session inject project context, then offer to import Claude
+	// Code history — but only on a clean start: once the project has klein
+	// sessions of its own, --continue is how to get history back.
 	if len(a.GetMessageState().GetMessages()) == 0 {
 		a.InjectContextFile()
-		offerClaudeHistoryImport(a)
+		if !a.HasEarlierSessions() {
+			offerClaudeHistoryImport(a)
+		}
 	}
 
 	if preview := a.GetConversationPreview(6); preview != "" {

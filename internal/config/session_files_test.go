@@ -288,3 +288,26 @@ func TestMigrateLegacySession_DoesNotDisplaceRealSessions(t *testing.T) {
 		t.Errorf("the legacy file should have been left alone: %v", err)
 	}
 }
+
+// A session's task list (<session>.json.tasks.json) also ends in .json and is
+// often written after the session itself. Resuming it opened an empty session.
+func TestLatestProjectSessionFile_IgnoresTaskLists(t *testing.T) {
+	t.Parallel()
+	c, workdir := testUserConfig(t)
+	dir, err := c.GetProjectSessionsDir(workdir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	session := filepath.Join(dir, "20260101T090000.000000000.json")
+	writeSession(t, session, now.Add(-time.Minute))
+	writeSession(t, session+".tasks.json", now) // newer than its session
+
+	latest, err := c.LatestProjectSessionFile(workdir)
+	if err != nil {
+		t.Fatalf("LatestProjectSessionFile: %v", err)
+	}
+	if latest != session {
+		t.Errorf("latest = %q, want the session %q, not its task list", latest, session)
+	}
+}

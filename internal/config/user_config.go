@@ -184,7 +184,10 @@ func (c *UserConfig) LatestProjectSessionFile(projectPath string) (string, error
 	var latest string
 	var latestMod time.Time
 	for _, entry := range entries {
-		if entry.IsDir() || filepath.Ext(entry.Name()) != sessionFileExt {
+		// A session's task list sits beside it as <session>.json.tasks.json,
+		// which also ends in .json; resuming that would open an empty session.
+		name := entry.Name()
+		if entry.IsDir() || filepath.Ext(name) != sessionFileExt || strings.HasSuffix(name, ".tasks"+sessionFileExt) {
 			continue
 		}
 		info, err := entry.Info()

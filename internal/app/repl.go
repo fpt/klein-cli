@@ -276,6 +276,9 @@ func StartInteractiveMode(ctx context.Context, a *Agent, skillName string) {
 		if n := a.CancelBackgroundAgents(); n > 0 {
 			fmt.Printf("⏹  Stopped %d background agent(s) still running.\n", n)
 		}
+		// Every turn saves on its way out; this catches what changed between
+		// turns (slash commands that edit history) before the process exits.
+		a.SaveSession()
 	}()
 
 	// Configure readline with enhanced features

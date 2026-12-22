@@ -28,6 +28,8 @@ type AnthropicCore struct {
 	model     string
 	maxTokens int
 	effort    string // klein reasoning effort; steers adaptive thinking on Claude 5
+	// noImages is set for a model without image input (llm.vision = false).
+	noImages bool
 
 	// lastUsage is shared by all wrappers built from this core so token usage
 	// reported via the original client stays accurate even when per-invocation
@@ -168,6 +170,9 @@ func (c *AnthropicClient) ChatWithToolChoice(ctx context.Context, messages []mes
 	// Convert messages to Anthropic format; the leading system messages become
 	// the top-level system prompt.
 	system, rest := splitLeadingSystem(messages)
+	if c.noImages {
+		rest = message.WithoutImages(rest)
+	}
 	anthropicMessages := toAnthropicMessages(rest)
 
 	// Use the provided model or default to Claude Sonnet 4
@@ -212,15 +217,21 @@ func (c *AnthropicClient) SetToolManager(toolManager domain.ToolManager) {
 
 // SupportsVision checks if the Anthropic client supports vision/image analysis
 func (c *AnthropicClient) SupportsVision() bool {
-	// All Anthropic Claude models support vision
-	return true
+	// Every Claude model takes images; a compatible server may not (llm.vision).
+	return !c.noImages
 }
+
+// DisableImageInput marks the model as text-only (llm.vision = false).
+func (c *AnthropicCore) DisableImageInput() { c.noImages = true }
 
 // ChatWithThinking sends a message to Claude with thinking control
 func (c *AnthropicClient) Chat(ctx context.Context, messages []message.Message, enableThinking bool, thinkingChan chan<- string) (message.Message, error) {
 	// Convert messages to Anthropic format; the leading system messages become
 	// the top-level system prompt.
 	system, rest := splitLeadingSystem(messages)
+	if c.noImages {
+		rest = message.WithoutImages(rest)
+	}
 	anthropicMessages := toAnthropicMessages(rest)
 
 	// Use the provided model or default to Claude Sonnet 4

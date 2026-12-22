@@ -31,6 +31,9 @@ type OpenAICore struct {
 	client    *openai.Client
 	model     string
 	maxTokens int
+	// noImages is set for a model without image input (llm.vision = false):
+	// images are replaced by a note before each request.
+	noImages bool
 	// reasoningEffort controls the reasoning depth for reasoning-capable models
 	// (GPT-5 family). Defaults to defaultReasoningEffort when unset.
 	reasoningEffort shared.ReasoningEffort
@@ -248,7 +251,7 @@ func (c *OpenAIClient) Chat(ctx context.Context, messages []message.Message, ena
 	// Call Responses API
 	resp, err := c.client.Responses.New(ctx, params)
 	if err != nil {
-		return nil, fmt.Errorf("Responses API call failed: %w", err)
+		return nil, fmt.Errorf("responses API call failed: %w", withServerMessage(err))
 	}
 
 	// Capture token usage if provided
@@ -436,7 +439,7 @@ func (c *OpenAIClient) chatWithStreaming(ctx context.Context, messages []message
 			// Perform the same request without streaming
 			resp, err := c.client.Responses.New(ctx, params)
 			if err != nil {
-				return nil, fmt.Errorf("failed non-streaming fallback after streaming unsupported: %w", err)
+				return nil, fmt.Errorf("failed non-streaming fallback after streaming unsupported: %w", withServerMessage(err))
 			}
 
 			// Capture token usage if provided
@@ -476,7 +479,7 @@ func (c *OpenAIClient) chatWithStreaming(ctx context.Context, messages []message
 			}
 			return message.NewChatMessage(message.MessageTypeAssistant, outputText), nil
 		}
-		return nil, fmt.Errorf("Responses API streaming error: %w", stream.Err())
+		return nil, fmt.Errorf("responses API streaming error: %w", withServerMessage(stream.Err()))
 	}
 
 	// Use complete text if available, otherwise use accumulated deltas
@@ -511,6 +514,9 @@ func (c *OpenAIClient) chatWithStreaming(ctx context.Context, messages []message
 // convertMessagesToResponsesInputItems converts internal messages to structured input items for Responses API
 func (c *OpenAIClient) convertMessagesToResponsesInputItems(messages []message.Message) responses.ResponseInputParam {
 	var inputItems responses.ResponseInputParam
+	if c.noImages {
+		messages = message.WithoutImages(messages)
+	}
 
 	for _, msg := range messages {
 		// A turn's reasoning goes back in front of the message it came with.
@@ -779,7 +785,7 @@ func (c *OpenAIClient) chatWithToolChoiceStreaming(ctx context.Context, params r
 			}
 			return c.chatWithToolChoiceNonStreaming(ctx, params, enableThinking, thinkingChan)
 		}
-		return nil, fmt.Errorf("Responses API streaming error: %w", stream.Err())
+		return nil, fmt.Errorf("responses API streaming error: %w", withServerMessage(stream.Err()))
 	}
 
 	// No second request: the completed event already holds what one would
@@ -805,8 +811,12 @@ type ResponseToolCall struct {
 // SupportsVision implements VisionLLM interface. Every adopted model is
 // vision-capable, so this follows the model's capability profile.
 func (c *OpenAIClient) SupportsVision() bool {
-	return getModelCapabilities(c.model).SupportsVision
+	return !c.noImages && getModelCapabilities(c.model).SupportsVision
 }
+
+// DisableImageInput marks the model as text-only (llm.vision = false). It is
+// set on the shared core, so every wrapper built from it drops images.
+func (c *OpenAICore) DisableImageInput() { c.noImages = true }
 
 // detectTruncation checks if the API silently truncated input and logs a warning.
 // When truncation: "auto" is active, the API drops items from the beginning.
@@ -869,7 +879,7 @@ func (c *OpenAIClient) chatWithToolChoiceNonStreaming(
 ) (message.Message, error) {
 	resp, err := c.client.Responses.New(ctx, params)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get complete response (non-streaming tool mode): %w", err)
+		return nil, fmt.Errorf("failed to get complete response (non-streaming tool mode): %w", withServerMessage(err))
 	}
 	return c.messageFromResponse(resp, "", "")
 }

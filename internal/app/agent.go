@@ -1148,6 +1148,20 @@ func (a *Agent) Invoke(ctx context.Context, userInput string, skillName string, 
 	}
 	a.lastRunUsage, a.lastRunCalls = reactClient.RunUsage()
 
+	// Save whatever the turn produced, also when it failed or was canceled
+	// (Ctrl+C): its tool calls and results stay in the in-memory state the next
+	// turn builds on, so the file must hold them too — otherwise quitting after
+	// an interrupted or failed turn loses all of it. A tool call cut off before
+	// its result would make the provider reject every later request, so it is
+	// answered with an error result first.
+	if err != nil {
+		reason := "interrupted: the turn ended before this tool ran or returned"
+		if n := a.sharedState.CloseOpenToolCalls(reason); n > 0 {
+			a.logger.Info("Closed tool calls left without a result", "count", n)
+		}
+	}
+	a.SaveSession()
+
 	if err != nil {
 		if len(approvalErrors) > 0 {
 			return nil, fmt.Errorf("action execution failed: %w", errors.Join(append(approvalErrors, err)...))
@@ -1155,15 +1169,19 @@ func (a *Agent) Invoke(ctx context.Context, userInput string, skillName string, 
 		return nil, fmt.Errorf("action execution failed: %w", err)
 	}
 
-	// Save session state after successful interaction
-	if a.sessionFilePath != "" {
-		if saveErr := a.sharedState.SaveToFile(); saveErr != nil {
-			a.logger.Warn("Failed to save session state",
-				"session_file", a.sessionFilePath, "error", saveErr)
-		}
-	}
-
 	return result, nil
+}
+
+// SaveSession writes the conversation to the session file, if this agent has
+// one (interactive mode). A failure is logged, not returned: the history is
+// still in memory and the next save may succeed.
+func (a *Agent) SaveSession() {
+	if a.sessionFilePath == "" {
+		return
+	}
+	if err := a.sharedState.SaveToFile(); err != nil {
+		a.logger.Warn("Failed to save session state", "session_file", a.sessionFilePath, "error", err)
+	}
 }
 
 // handleApprovalWorkflow handles the write confirmation workflow when the agent is waiting for approval.

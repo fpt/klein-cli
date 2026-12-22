@@ -567,8 +567,14 @@ func (c *OpenAIClient) convertMessagesToResponsesInputItems(messages []message.M
 		case message.MessageTypeToolResult:
 			// Cast to ToolResultMessage to access result-specific methods
 			if toolResultMsg, ok := msg.(*message.ToolResultMessage); ok {
-				// Use proper function call output input item
-				inputItem := responses.ResponseInputItemParamOfFunctionCallOutput(toolResultMsg.Result)
+				// A failed tool has no Result; its Content() carries "Error: ...".
+				// Sending Result alone handed the model an empty output, so it
+				// carried on as if the call had worked.
+				output := toolResultMsg.Result
+				if toolResultMsg.Error != "" {
+					output = toolResultMsg.Content()
+				}
+				inputItem := responses.ResponseInputItemParamOfFunctionCallOutput(output)
 				// Use message ID as call ID (should match the corresponding tool call)
 				inputItem.OfFunctionCallOutput.CallID = param.NewOpt(toolResultMsg.ID())
 				inputItems = append(inputItems, inputItem)

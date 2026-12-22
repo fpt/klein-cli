@@ -45,6 +45,29 @@ func (c *MessageState) AddMessage(msg message.Message) {
 	c.Messages = append(c.Messages, msg)
 }
 
+// CloseOpenToolCalls appends an error result for every tool call that has none
+// and returns how many it closed. A turn cut short — Ctrl+C between a tool
+// call and its result, or a failure mid-batch — leaves such calls behind, and
+// provider APIs reject a history containing a tool call without its result, so
+// the next turn (or a --continue of the saved session) would fail.
+func (c *MessageState) CloseOpenToolCalls(reason string) int {
+	answered := make(map[string]bool)
+	for _, m := range c.Messages {
+		if m.Type() == message.MessageTypeToolResult {
+			answered[m.ID()] = true
+		}
+	}
+	closed := 0
+	for _, m := range c.Messages {
+		if m.Type() == message.MessageTypeToolCall && !answered[m.ID()] {
+			c.Messages = append(c.Messages, message.NewToolResultMessage(m.ID(), "", reason))
+			answered[m.ID()] = true
+			closed++
+		}
+	}
+	return closed
+}
+
 // GetLastMessage returns the last message in the context
 func (c *MessageState) GetLastMessage() message.Message {
 	if len(c.Messages) == 0 {

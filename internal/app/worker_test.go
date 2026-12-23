@@ -230,6 +230,37 @@ func TestWorker_StopsWhenTheTurnEnds(t *testing.T) {
 	}
 }
 
+// Two runs at once must not share a client: it keeps state between calls.
+func TestWorker_ParallelRunsHaveTheirOwnClients(t *testing.T) {
+	t.Parallel()
+	const parallel = 3
+	settings := config.GetDefaultSettings()
+	settings.Profiles = map[string]config.LLMSettings{"local": {Backend: "openai", Model: "m", BaseURL: "http://localhost:1"}}
+	settings.Subagent = config.SubagentSettings{Profile: "local", MaxParallel: parallel}
+	w, cleanup, err := newWorker(settings, nil, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	seen := map[domain.LLM]bool{}
+	for range parallel {
+		llm, release, err := w.acquire(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		seen[llm] = true
+	}
+	if len(seen) != parallel {
+		t.Errorf("%d runs share %d clients", parallel, len(seen))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, _, err := w.acquire(ctx); err == nil {
+		t.Error("one more run than allowed got a client")
+	}
+}
+
 func TestDirectorTools_OnlyWithAWorker(t *testing.T) {
 	t.Parallel()
 	backend := &taskingBackend{}

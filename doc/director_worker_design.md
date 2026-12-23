@@ -176,7 +176,7 @@ is refused.
 
 | | Inside the sandbox |
 |---|---|
-| Writes | Only a scratch directory, removed when klein exits. Never the working directory, even at a granted path |
+| Writes | Only a scratch directory, removed when klein exits. Never the working directory, even at a granted path. On Linux `/tmp`, `/run` and `/dev/shm` also accept writes, but each command gets its own empty ones that vanish with it |
 | Reads | System files, the working directory, language toolchains under home. No other file in home, in temp directories or on other volumes |
 | Network | None. On macOS that includes localhost, so tests that open a port fail |
 | Environment | A short list of variables. API keys are not passed |

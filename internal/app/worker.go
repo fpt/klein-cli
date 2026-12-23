@@ -20,8 +20,10 @@ import (
 // session's own backend is then the director: it hands work over and gets a
 // short report back. See doc/director_worker_design.md.
 type worker struct {
-	llm   domain.LLM
-	slots chan struct{}
+	// slots holds one client per run allowed at once. A client keeps state
+	// between its calls, so two conversations must not use one together.
+	slots chan domain.LLM
+	model string
 	// dir holds what is too long to keep inline: tool results in a worker's
 	// conversation, and reports in the director's.
 	dir      string
@@ -48,11 +50,18 @@ func newWorker(settings *config.Settings, llm domain.LLM, dir string) (*worker, 
 	if !ok {
 		return nil, noop, nil
 	}
-	if llm == nil {
-		var err error
-		if llm, err = client.NewLLMClient(profile); err != nil {
-			return nil, noop, fmt.Errorf("subagent profile %q: %w", settings.Subagent.Profile, err)
+	model := ""
+	slots := make(chan domain.LLM, settings.Subagent.Parallel())
+	for range cap(slots) {
+		c := llm
+		if c == nil {
+			var err error
+			if c, err = client.NewLLMClient(profile); err != nil {
+				return nil, noop, fmt.Errorf("subagent profile %q: %w", settings.Subagent.Profile, err)
+			}
 		}
+		slots <- c
+		model = c.ModelID()
 	}
 	cleanup := noop
 	if dir == "" {
@@ -63,8 +72,7 @@ func newWorker(settings *config.Settings, llm domain.LLM, dir string) (*worker, 
 		dir, cleanup = tmp, func() { _ = os.RemoveAll(tmp) }
 	}
 	w := &worker{
-		llm: llm, slots: make(chan struct{}, settings.Subagent.Parallel()),
-		dir: dir, settings: settings.Subagent,
+		slots: slots, model: model, dir: dir, settings: settings.Subagent,
 	}
 	return w, func() { w.removeScratch(); cleanup() }, nil
 }
@@ -108,13 +116,13 @@ func (w *worker) nextID() string {
 	return fmt.Sprintf("worker-%d", w.seq)
 }
 
-// acquire waits for a free slot and returns its release.
-func (w *worker) acquire(ctx context.Context) (func(), error) {
+// acquire waits for a free client and returns it with its release.
+func (w *worker) acquire(ctx context.Context) (domain.LLM, func(), error) {
 	select {
-	case w.slots <- struct{}{}:
-		return func() { <-w.slots }, nil
+	case llm := <-w.slots:
+		return llm, func() { w.slots <- llm }, nil
 	case <-ctx.Done():
-		return nil, fmt.Errorf("waiting for a free worker: %w", ctx.Err())
+		return nil, nil, fmt.Errorf("waiting for a free worker: %w", ctx.Err())
 	}
 }
 
@@ -182,7 +190,7 @@ func (w *worker) report(run *workerRun, text string, guard *tool.WorkerGuard) st
 
 func (w *worker) footer(run *workerRun, guard *tool.WorkerGuard) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "[klein] %s ran on %s. ", run.id, w.llm.ModelID())
+	fmt.Fprintf(&b, "[klein] %s ran on %s. ", run.id, w.model)
 	if changes := run.changes.Changes(); len(changes) > 0 {
 		fmt.Fprintf(&b, "Unreviewed changes: %s. Read them with TaskDiff, then close them with TaskResolve, "+
 			"or send corrections with resume.", describeChanges(changes))
@@ -259,6 +267,6 @@ func (a *Agent) directorTools() []domain.ToolManager {
 	tasks := tool.NewForegroundTaskAgentToolManager()
 	tasks.SetCallback(a.DispatchTask)
 	tasks.SetCatalogProvider(a.AgentCatalog)
-	tasks.SetWorker(a.worker.llm.ModelID())
+	tasks.SetWorker(a.worker.model)
 	return append([]domain.ToolManager{tasks}, a.worker.reviewTools()...)
 }

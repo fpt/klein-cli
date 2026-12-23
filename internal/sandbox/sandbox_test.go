@@ -66,15 +66,39 @@ func TestSandbox_ReadsWorkAndWritesOnlyScratch(t *testing.T) {
 }
 
 func TestSandbox_HidesOtherFiles(t *testing.T) {
-	t.Parallel()
-	s, _, _, outside := newTest(t)
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatal(err)
+	home := t.TempDir()
+	for path, text := range map[string]string{".ssh/id": "private-key", ".cargo/credentials.toml": "token", "go/pkg/m": "module"} {
+		p := filepath.Join(home, path)
+		if err := os.MkdirAll(filepath.Dir(p), dirPerm); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	for _, script := range []string{"cat " + outside + "/f", "ls " + outside, "ls -A " + home + " | grep ."} {
-		if out, err := s.Run(context.Background(), script); err == nil {
-			t.Errorf("%q succeeded: %d bytes", script, len(out))
+	t.Setenv("HOME", home)
+	s, _, _, outside := newTest(t)
+	if out, err := s.Run(context.Background(), "cat "+home+"/go/pkg/m"); err != nil || string(out) != "module" {
+		t.Errorf("a toolchain directory is not readable: %v %s", err, out)
+	}
+	for _, path := range []string{outside + "/f", home + "/.ssh/id", home + "/.cargo/credentials.toml"} {
+		if out, err := s.Run(context.Background(), "cat "+path); err == nil {
+			t.Errorf("read %s: %s", path, out)
+		}
+	}
+}
+
+// Linux gives a command temporary directories of its own. They must be its own.
+func TestSandbox_TemporaryDirectoriesArePrivate(t *testing.T) {
+	t.Parallel()
+	s, _, _, _ := newTest(t)
+	name := fmt.Sprintf("klein-sandbox-test-%d", os.Getpid())
+	for _, dir := range []string{"/tmp", "/var/tmp", "/dev/shm", "/dev", "/run"} {
+		path := filepath.Join(dir, name)
+		_, _ = s.Run(context.Background(), "echo x > "+path)
+		if _, err := os.Stat(path); err == nil {
+			_ = os.Remove(path)
+			t.Errorf("a command created %s", path)
 		}
 	}
 }

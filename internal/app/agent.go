@@ -282,7 +282,7 @@ func (a *Agent) runSubagent(
 			}
 			defer a.worker.end(run)
 		}
-		release, acquireErr := a.worker.acquire(ctx)
+		workerLLM, release, acquireErr := a.worker.acquire(ctx)
 		if acquireErr != nil {
 			return "", acquireErr
 		}
@@ -290,7 +290,7 @@ func (a *Agent) runSubagent(
 		if guard, err = a.newWorkerGuard(ctx, run, opts.grant, subToolManager); err != nil {
 			return "", err
 		}
-		llm, subToolManager = a.worker.llm, guard
+		llm, subToolManager = workerLLM, guard
 		maxIterations = workerMaxIterations(a.settings, maxIterations)
 	}
 
@@ -1067,7 +1067,7 @@ func (a *Agent) wireToolsAndBackend(
 	tools.taskAgent.SetCallback(a.DispatchTask)
 	tools.taskAgent.SetCatalogProvider(a.AgentCatalog)
 	if a.worker != nil {
-		tools.taskAgent.SetWorker(a.worker.llm.ModelID())
+		tools.taskAgent.SetWorker(a.worker.model)
 	}
 	tools.agentRuns.SetCallbacks(tool.AgentRunCallbacks{
 		List:   a.ListAgentRuns,

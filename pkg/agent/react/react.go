@@ -242,9 +242,12 @@ func (r *ReAct) SetTokenBudget(budget int) { r.tokenBudget = budget }
 // Optional images are base64-encoded strings attached to the user message for vision-capable models.
 func (r *ReAct) Run(ctx context.Context, input string, images ...string) (message.Message, error) {
 	// Create internal thinking channel to convert string chunks to ThinkingChunk events
-	r.thinkingChan = make(chan string, 10)
+	// The goroutine ranges over its own copy: Close clears the field, and reading
+	// nil there would leave it blocked forever.
+	thinking := make(chan string, 10)
+	r.thinkingChan = thinking
 	go func() {
-		for chunk := range r.thinkingChan {
+		for chunk := range thinking {
 			// Only emit non-empty chunks - empty strings were used for end signaling
 			if chunk != "" {
 				r.eventEmitter.EmitEvent(events.EventTypeThinkingChunk, events.ThinkingChunkData{

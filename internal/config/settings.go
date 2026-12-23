@@ -187,9 +187,8 @@ type SubagentSettings struct {
 const (
 	// DefaultReportMaxChars is the report cap when subagent.report_max_chars is unset.
 	DefaultReportMaxChars = 4000
-	// MaxSubagentParallel is the highest subagent.max_parallel. An app-server
-	// connection serves the backend's requests with 4 workers, and approval
-	// prompts need one of them.
+	// MaxSubagentParallel is the highest subagent.max_parallel. Nothing breaks
+	// above it; it keeps the reports one session must review to a few at a time.
 	MaxSubagentParallel = 3
 )
 

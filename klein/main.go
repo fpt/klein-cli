@@ -695,13 +695,17 @@ func approvalPhrase(kind agentserver.ApprovalKind) string {
 	return "run a command"
 }
 
-// Approve blocks on the user. ctx is not watched: the read is on stdin, which
+// Approve blocks on the user. Once asked, ctx is not watched: the read is on stdin, which
 // has no cancellation, and abandoning the prompt would leave the terminal
 // consuming the user's keystrokes into nothing.
-func (t terminalApprover) Approve(_ context.Context, req agentserver.ApprovalRequest) bool {
+func (t terminalApprover) Approve(ctx context.Context, req agentserver.ApprovalRequest) bool {
 	release, ok := t.gate.Hold()
 	if !ok {
 		return false // the turn ended while another prompt was up
+	}
+	if ctx.Err() != nil {
+		release()
+		return false // the backend withdrew the request while another prompt was up
 	}
 	fmt.Fprintf(t.out, "\n🔐 %s wants to %s:\n    %s\nApprove? [y/N] ",
 		t.backend, approvalPhrase(req.Kind), req.Summary)

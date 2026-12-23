@@ -80,3 +80,20 @@ func TestApprovalAnsweredAfterItsTurnIsDeclined(t *testing.T) {
 		t.Error("a line typed after the turn ended approved the command")
 	}
 }
+
+// A question queued behind another may be withdrawn before its turn comes, and
+// then there is nothing left to ask.
+func TestWithdrawnApprovalIsNotAsked(t *testing.T) {
+	var screen bytes.Buffer
+	gate := console.NewGate(&screen)
+	ctx, withdraw := context.WithCancel(context.Background())
+	withdraw()
+	approver := terminalApprover{backend: "codex", gate: gate, in: strings.NewReader("y\n"), out: &screen}
+	if approver.Approve(ctx, agentserver.ApprovalRequest{Summary: "make"}) {
+		t.Error("a withdrawn request was approved")
+	}
+	fmt.Fprint(gate, "output")
+	if got := screen.String(); got != "output" {
+		t.Errorf("screen shows %q, want only the output that followed", got)
+	}
+}

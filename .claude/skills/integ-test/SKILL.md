@@ -14,8 +14,8 @@ testsuite/
 ├── testcases/<name>/
 │   ├── prompt.txt            # multi-turn prompts (--- separator between turns)
 │   ├── check.sh              # validation script; exit 0 = pass
-│   └── config.json           # optional: skill/allowed_tools overrides
-└── backends/<name>.json      # LLM backend config (backend, model, thinking, maxTokens)
+│   └── config.json           # optional: role/allowed_tools overrides
+└── backends/<name>.toml      # LLM backend config (backend, model, thinking, max_tokens)
 ```
 
 **Run command:**
@@ -78,14 +78,14 @@ For each ❌ cell:
    | Category | Signals | Action |
    |----------|---------|--------|
    | **Model quality** | Correct tool calls, correct approach, but output values wrong (wrong algorithm, hallucinated content) | Note as model limitation; no code change proposed |
-   | **Token budget** | Very low output tokens (≤200), thinking-capable model, task incomplete | Increase `maxTokens` in backend JSON or disable thinking |
+   | **Token budget** | Very low output tokens (≤200), thinking-capable model, task incomplete | Increase `max_tokens` in the backend TOML or disable thinking |
    | **Tool abandonment** | Turn 2+ makes no tool calls; response is text-only explanation | Strengthen task instructions in prompt.txt; check IterationAdvisor hints |
    | **Edit loop** | Repeated failed `Edit` calls with stale `old_string` | Already mitigated by IterationAdvisor; check if threshold is too high |
    | **Prompt/check mismatch** | Agent did something reasonable but check.sh expected a different format | Relax the check or clarify the prompt |
    | **Framework/tool bug** | Tool returns an error, wrong file path, binary crash | File a bug; propose code fix |
 
 5. **Propose improvement** (non-model-quality failures only):
-   - For token budget: show the exact JSON change to `testsuite/backends/<name>.json`
+   - For token budget: show the exact TOML change to `testsuite/backends/<name>.toml`
    - For tool abandonment / prompt issues: show the specific line to add/change in `prompt.txt`
    - For framework bugs: identify the file and function, outline the fix
 
@@ -94,7 +94,7 @@ For each ❌ cell:
 Present:
 - Pass/fail matrix (already done in Step 2)
 - One-line diagnosis per failure with proposed action or "model quality — no fix"
-- Any quick wins (e.g. a single `maxTokens` bump that would likely fix multiple failures)
+- Any quick wins (e.g. a single `max_tokens` bump that would likely fix multiple failures)
 
 ## Available Backends
 

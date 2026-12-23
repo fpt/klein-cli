@@ -1,4 +1,4 @@
 {
-  "skill": "code",
-  "allowed_tools": ["Read", "Glob", "Grep", "LS", "spawn_agent"]
+  "role": "code",
+  "allowed_tools": ["Read", "Glob", "Grep", "LS", "Task"]
 }

@@ -129,14 +129,19 @@ echo "Test working directory: $test_work_dir"
 prompt_file="$temp_test_dir/prompt.txt"
 run_script="$temp_test_dir/run.sh"
 
-# Read per-testcase config.json for extra CLI flags (skill, allowed_tools)
+# Read per-testcase config.json for extra CLI flags (role, allowed_tools)
 extra_flags=""
 testcase_config="$testcase_dir/config.json"
 if [ -f "$testcase_config" ]; then
-    # Read skill override
-    tc_skill=$(python3 -c "import json,sys; d=json.load(open('$testcase_config')); print(d.get('skill',''))" 2>/dev/null || true)
-    if [ -n "$tc_skill" ]; then
-        extra_flags="$extra_flags --skill $tc_skill"
+    # "skill" was this key's name until klein's --skill flag became --role
+    if python3 -c "import json,sys; sys.exit('skill' not in json.load(open('$testcase_config')))" 2>/dev/null; then
+        echo -e "${RED}Error: $testcase_name/config.json uses the removed \"skill\" key; use \"role\"${NC}"
+        exit 1
+    fi
+    # Read role override
+    tc_role=$(python3 -c "import json,sys; d=json.load(open('$testcase_config')); print(d.get('role',''))" 2>/dev/null || true)
+    if [ -n "$tc_role" ]; then
+        extra_flags="$extra_flags --role $tc_role"
     fi
     # Read allowed_tools override (array → comma-separated)
     tc_tools=$(python3 -c "import json,sys; d=json.load(open('$testcase_config')); t=d.get('allowed_tools',[]); print(','.join(t)) if t else print('')" 2>/dev/null || true)

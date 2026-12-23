@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/fpt/klein-cli/internal/app"
 	"github.com/fpt/klein-cli/internal/config"
 	connectserver "github.com/fpt/klein-cli/internal/connectrpc"
+	"github.com/fpt/klein-cli/internal/console"
 	"github.com/fpt/klein-cli/internal/infra"
 	"github.com/fpt/klein-cli/internal/mcp"
 	pluginpkg "github.com/fpt/klein-cli/internal/plugin"
@@ -227,7 +229,8 @@ func main() {
 	if resolvedVerbose {
 		logLevel = "debug"
 	}
-	out := os.Stdout
+	// Everything that streams goes through the gate, the console log included.
+	out := console.NewGate(os.Stdout)
 	pkgLogger.SetGlobalLoggerWithConsoleWriter(pkgLogger.LogLevel(logLevel), out)
 	logger := pkgLogger.NewLoggerWithConsoleWriter(pkgLogger.LogLevel(logLevel), out)
 
@@ -400,7 +403,7 @@ func main() {
 		// auto_approve_commands answers the allowlisted requests before the prompt
 		// ever reaches the terminal; everything else still asks.
 		approver := agentbackend.WithAutoApprove(
-			settings.AutoApproveCommands, logger, terminalApprover{backend: settings.LLM.Backend})
+			settings.AutoApproveCommands, logger, newTerminalApprover(settings.LLM.Backend, out))
 		backendOpts = agentbackend.RunnerOptions{
 			ApprovalPolicy: agentserver.ApprovalOnRequest,
 			Approver:       approver,
@@ -664,10 +667,23 @@ func loadPluginsFromFlags(marketplace string, pluginDirs []string, logger *pkgLo
 }
 
 // terminalApprover prompts the user (y/N) for a backend's on-request approvals.
-// It reads a line from stdin byte-by-byte so it doesn't buffer ahead of the
+// It reads a line from in byte-by-byte so it doesn't buffer ahead of the
 // REPL's readline (the two never read concurrently — the approver only runs
 // mid-turn, while readline is idle).
-type terminalApprover struct{ backend string }
+//
+// gate is what the session's output goes through. The backend keeps working
+// while it waits for an answer, and so do its subagents: without holding their
+// output the question scrolls away and klein looks hung.
+type terminalApprover struct {
+	backend string
+	gate    *console.Gate
+	in      io.Reader
+	out     io.Writer
+}
+
+func newTerminalApprover(backend string, gate *console.Gate) terminalApprover {
+	return terminalApprover{backend: backend, gate: gate, in: os.Stdin, out: os.Stdout}
+}
 
 // approvalPhrase turns the kind of request into the words the prompt uses. The
 // client hands over a kind and stops there; every surface that asks a human
@@ -679,16 +695,20 @@ func approvalPhrase(kind agentserver.ApprovalKind) string {
 	return "run a command"
 }
 
-// Approve blocks on the user. ctx is not watched: the read is on os.Stdin, which
+// Approve blocks on the user. ctx is not watched: the read is on stdin, which
 // has no cancellation, and abandoning the prompt would leave the terminal
 // consuming the user's keystrokes into nothing.
 func (t terminalApprover) Approve(_ context.Context, req agentserver.ApprovalRequest) bool {
-	fmt.Printf("\n🔐 %s wants to %s:\n    %s\nApprove? [y/N] ",
+	release, ok := t.gate.Hold()
+	if !ok {
+		return false // the turn ended while another prompt was up
+	}
+	fmt.Fprintf(t.out, "\n🔐 %s wants to %s:\n    %s\nApprove? [y/N] ",
 		t.backend, approvalPhrase(req.Kind), req.Summary)
 	var b []byte
 	buf := make([]byte, 1)
 	for {
-		n, err := os.Stdin.Read(buf)
+		n, err := t.in.Read(buf)
 		if n > 0 {
 			if buf[0] == '\n' {
 				break
@@ -700,6 +720,9 @@ func (t terminalApprover) Approve(_ context.Context, req agentserver.ApprovalReq
 		if err != nil {
 			break
 		}
+	}
+	if !release() {
+		return false // typed after the turn was cancelled, so not an answer to this
 	}
 	ans := strings.ToLower(strings.TrimSpace(string(b)))
 	return ans == "y" || ans == "yes"

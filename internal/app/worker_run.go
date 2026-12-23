@@ -298,6 +298,13 @@ func (a *Agent) approveGrant(ctx context.Context, id string, grant workerGrant) 
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("asking about %s: %w", id, err)
 		}
+		if gate := a.outputGate(); gate != nil {
+			release, ok := gate.Hold()
+			if !ok {
+				return fmt.Errorf("asking about %s: the turn ended", id)
+			}
+			defer release()
+		}
 		if !a.confirm(fmt.Sprintf("Allow %s to %s?", id, grant)) {
 			return errGrantDeclined
 		}

@@ -18,6 +18,7 @@ import (
 
 	"github.com/fpt/klein-cli/internal/claude"
 	"github.com/fpt/klein-cli/internal/config"
+	"github.com/fpt/klein-cli/internal/console"
 	"github.com/fpt/klein-cli/internal/infra"
 	"github.com/fpt/klein-cli/internal/permission"
 	pluginpkg "github.com/fpt/klein-cli/internal/plugin"
@@ -1097,6 +1098,11 @@ func (a *Agent) Invoke(ctx context.Context, userInput string, skillName string, 
 		return nil, fmt.Errorf("skill '%s' not found", skillName)
 	}
 
+	// Deferred first so it runs last: no prompt, answered or not, may keep the
+	// session's output held past the turn it was asked in.
+	if gate := a.outputGate(); gate != nil {
+		defer gate.EndTurn()
+	}
 	defer a.noticeUnreviewed()
 
 	// Deliver any background agent that finished since the last turn. Draining
@@ -1721,6 +1727,13 @@ func (a *Agent) OutWriter() io.Writer {
 		return a.out
 	}
 	return os.Stdout
+}
+
+// outputGate returns the gate the agent's output goes through, or nil when it
+// was given a plain writer.
+func (a *Agent) outputGate() *console.Gate {
+	gate, _ := a.out.(*console.Gate)
+	return gate
 }
 
 // ImportClaudeHistory loads messages from the given Claude Code *.jsonl session

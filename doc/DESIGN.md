@@ -552,6 +552,14 @@ prompts the user (interactive repl). Note a generic app-server typically has **n
 sandbox** of its own — `codex.sandbox_mode` does not apply to it, so approvals
 are the only gate.
 
+With an approver set, nothing is granted without it. `toolHandler` is built on a
+handler that refuses, so a request it does not answer is turned down. The older
+protocol's `execCommandApproval` / `applyPatchApproval` go to the approver like
+their successors. Requests klein has no way to ask about yet (additional
+permissions, MCP elicitation, the model's own questions) are declined with a
+warning on the console. Headless still grants every approval, permissions
+included.
+
 The backend goes on working while it waits for an answer, and so do its
 subagents. So the interactive surfaces send all streamed output, the console log
 included, through a `console.Gate`, and a prompt holds it until it is answered:

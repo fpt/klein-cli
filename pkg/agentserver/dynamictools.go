@@ -51,15 +51,18 @@ var (
 		protocol.CommandExecutionApprovalDecisionKindDecline)
 )
 
-// toolHandler services codex's server→client callbacks. It embeds
-// AutoApproveHandler (the default accept-everything approval methods) and
-// overrides ItemToolCall (dispatch klein's dynamic tools) plus the command/file
-// approval methods. When approver is nil every request is accepted (headless);
-// when set (interactive/on-request) it is asked.
+// toolHandler services codex's server→client callbacks: ItemToolCall dispatches
+// klein's dynamic tools, and the approval methods put the question to approver.
+// When approver is nil every approval is granted (headless).
+//
+// The embedded handler refuses, so a request this type does not answer is turned
+// down rather than granted behind an approver's back. The rest of the approval
+// methods are in requests.go.
 type toolHandler struct {
-	sdk.AutoApproveHandler
+	sdk.RejectingApprovalHandler
 	tools    DynamicTools // tools offered to the backend (may be nil)
 	approver Approver     // nil = auto-accept
+	logger   Logger       // nil = silent
 }
 
 // approve returns true when the request should proceed. Nil approver = accept.
@@ -94,6 +97,10 @@ func (h *toolHandler) ItemCommandExecutionRequestApproval(
 	if cwd := ptrStr(p.Cwd); cwd != "" {
 		summary += "  (in " + cwd + ")"
 	}
+	// Accepting grants these along with the command, so they are part of the
+	// question.
+	summary += requestDetail("with additional permissions", p.AdditionalPermissions)
+	summary += requestDetail("for network access", p.NetworkApprovalContext)
 	req := ApprovalRequest{
 		Kind:     ApprovalCommand,
 		Summary:  summary,

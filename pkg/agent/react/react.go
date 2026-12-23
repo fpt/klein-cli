@@ -647,6 +647,13 @@ func (r *ReAct) emitEventWithIteration(eventType events.EventType, data interfac
 
 // estimateContextWindow estimates the context window size based on common model patterns
 func (r *ReAct) estimateContextWindow() int {
+	// What the user configured wins over any guess.
+	if c, ok := r.llmClient.(domain.ConfiguredContextWindow); ok {
+		if tokens := c.ConfiguredContextTokens(); tokens > 0 {
+			return tokens
+		}
+	}
+
 	// This is a conservative estimation based on common model types
 	// In the future, this should be replaced with dynamic model capability detection
 

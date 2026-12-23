@@ -90,9 +90,11 @@ func NewBackend(settings *config.Settings, logger *pkgLogger.Logger, opts Runner
 }
 
 func (b *lazyBackend) EnsureBackendProcess(
-	ctx context.Context, workingDir string,
+	ctx context.Context, workingDir string, tools ...domain.ToolManager,
 ) (domain.BackendRunner, func(), error) {
-	runner, err := Start(ctx, b.settings, workingDir, b.logger, b.opts)
+	opts := b.opts
+	opts.AgentTools = tools
+	runner, err := Start(ctx, b.settings, workingDir, b.logger, opts)
 	if err != nil {
 		return nil, noop, err
 	}
@@ -111,7 +113,11 @@ func NewSharedBackend(runner *agentserver.Runner) domain.AgentBackend {
 	return &sharedBackend{runner: runner}
 }
 
-func (b *sharedBackend) EnsureBackendProcess(_ context.Context, _ string) (domain.BackendRunner, func(), error) {
+// The agent's tools are dropped: the runner was started before any agent, and a
+// call does not say which of them it is for.
+func (b *sharedBackend) EnsureBackendProcess(
+	context.Context, string, ...domain.ToolManager,
+) (domain.BackendRunner, func(), error) {
 	return turnRunner{runner: b.runner}, noop, nil
 }
 

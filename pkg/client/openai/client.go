@@ -34,6 +34,8 @@ type OpenAICore struct {
 	// noImages is set for a model without image input (llm.vision = false):
 	// images are replaced by a note before each request.
 	noImages bool
+	// configuredWindow is llm.context_window, or 0 when unset.
+	configuredWindow int
 	// reasoningEffort controls the reasoning depth for reasoning-capable models
 	// (GPT-5 family). Defaults to defaultReasoningEffort when unset.
 	reasoningEffort shared.ReasoningEffort
@@ -167,6 +169,9 @@ func (c *OpenAIClient) ModelID() string { return c.model }
 
 // ContextWindowProvider implementation
 func (c *OpenAIClient) MaxContextTokens() int {
+	if c.configuredWindow > 0 {
+		return c.configuredWindow
+	}
 	caps := getModelCapabilities(c.model)
 	if caps.MaxContextWindow > 0 {
 		return caps.MaxContextWindow
@@ -193,8 +198,9 @@ func (c *OpenAIClient) ConfigureModelSideCache(opts domain.ModelSideCacheOptions
 }
 
 // SupportsServerSideCompaction implements ServerSideCompactionLLM.
-// OpenAI Responses API uses truncation: "auto" to handle context overflow.
-func (c *OpenAIClient) SupportsServerSideCompaction() bool { return true }
+// OpenAI Responses API uses truncation: "auto" to handle context overflow. A
+// configured window means a server that may not, so klein compacts instead.
+func (c *OpenAIClient) SupportsServerSideCompaction() bool { return c.configuredWindow == 0 }
 
 // Chat implements the basic LLM interface with thinking control
 func (c *OpenAIClient) Chat(ctx context.Context, messages []message.Message, enableThinking bool, thinkingChan chan<- string) (message.Message, error) {
@@ -823,6 +829,12 @@ func (c *OpenAIClient) SupportsVision() bool {
 // DisableImageInput marks the model as text-only (llm.vision = false). It is
 // set on the shared core, so every wrapper built from it drops images.
 func (c *OpenAICore) DisableImageInput() { c.noImages = true }
+
+// SetContextWindow sets the model's context size (llm.context_window).
+func (c *OpenAICore) SetContextWindow(tokens int) { c.configuredWindow = tokens }
+
+// ConfiguredContextTokens implements domain.ConfiguredContextWindow.
+func (c *OpenAICore) ConfiguredContextTokens() int { return c.configuredWindow }
 
 // detectTruncation checks if the API silently truncated input and logs a warning.
 // When truncation: "auto" is active, the API drops items from the beginning.

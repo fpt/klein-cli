@@ -30,6 +30,11 @@ func NewLLMClient(settings config.LLMSettings) (domain.LLM, error) {
 				t.DisableImageInput()
 			}
 		}
+		if settings.ContextWindow > 0 {
+			if s, ok := c.(contextWindowSetter); ok {
+				s.SetContextWindow(settings.ContextWindow)
+			}
+		}
 		return c, nil
 	}
 	// These are whole-agent backends routed via internal/agentbackend; this
@@ -41,6 +46,10 @@ func NewLLMClient(settings config.LLMSettings) (domain.LLM, error) {
 // imageInputDisabler is implemented by every direct client's core: it makes the
 // client replace images with a note (llm.vision = false).
 type imageInputDisabler interface{ DisableImageInput() }
+
+// contextWindowSetter is implemented by every direct client's core: it replaces
+// the client's own context size (llm.context_window).
+type contextWindowSetter interface{ SetContextWindow(tokens int) }
 
 // endpointFor resolves where a direct client talks and with which key. A
 // base_url from settings marks the endpoint isolated: the provider's own key

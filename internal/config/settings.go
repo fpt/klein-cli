@@ -54,6 +54,14 @@ type Settings struct {
 	// llm.backend == "appserver"). The server owns its own model configuration.
 	AppServer AppServerSettings `toml:"appserver,omitempty"`
 
+	// Profiles are named LLM configurations besides the session's own [llm]
+	// block, e.g. [profiles.local]. Nothing uses one until it is named; see
+	// SubagentSettings.Profile.
+	Profiles map[string]LLMSettings `toml:"profiles,omitempty"`
+
+	// Subagent runs subagents on a different LLM than the session.
+	Subagent SubagentSettings `toml:"subagent,omitempty"`
+
 	// AutoApproveCommands lists command prefixes an app-server backend may run
 	// without asking. It sits here rather than in the codex/appserver blocks
 	// because it is deliberately one list for both: whether the agent behind the
@@ -149,11 +157,109 @@ type LLMSettings struct {
 	Vision    *bool `toml:"vision,omitempty"`
 	Thinking  bool  `toml:"thinking,omitempty"`   // enable thinking mode
 	MaxTokens int   `toml:"max_tokens,omitempty"` // maximum tokens for model responses (0 = use model default)
+	// ContextWindow is the model's context size in tokens. Set it for a server
+	// klein has no model table for: klein then compacts the conversation itself
+	// instead of assuming the server truncates. 0 = the client's own value.
+	ContextWindow int `toml:"context_window,omitempty"`
 	// Effort sets the reasoning effort on every direct backend. Empty = backend
 	// default. Each client maps the ValidEfforts vocabulary onto what its model
 	// accepts: OpenAI reasoning effort, Anthropic output_config.effort, Gemini
 	// thinking level.
 	Effort string `toml:"effort,omitempty"`
+}
+
+// SubagentSettings runs subagents (the Task tool) as workers on another LLM.
+// With no profile, subagents use the session's LLM and none of this applies.
+// See doc/director_worker_design.md.
+type SubagentSettings struct {
+	// Profile names the [profiles.<name>] entry workers run on.
+	Profile string `toml:"profile,omitempty"`
+	// MCPTools lists MCP tools a worker may call although they do not declare
+	// themselves read-only, as "server:tool" or "server:*".
+	MCPTools []string `toml:"mcp_tools,omitempty"`
+	// MaxParallel bounds concurrent worker runs (0 = 1).
+	MaxParallel int `toml:"max_parallel,omitempty"`
+	// ReportMaxChars caps the report a worker returns to its caller; a longer
+	// one is saved to a file the report names (0 = DefaultReportMaxChars).
+	ReportMaxChars int `toml:"report_max_chars,omitempty"`
+}
+
+const (
+	// DefaultReportMaxChars is the report cap when subagent.report_max_chars is unset.
+	DefaultReportMaxChars = 4000
+	// MaxSubagentParallel is the highest subagent.max_parallel. An app-server
+	// connection serves the backend's requests with 4 workers, and approval
+	// prompts need one of them.
+	MaxSubagentParallel = 3
+)
+
+// Parallel returns MaxParallel with its default applied.
+func (s SubagentSettings) Parallel() int { return max(s.MaxParallel, 1) }
+
+// ReportLimit returns ReportMaxChars with its default applied.
+func (s SubagentSettings) ReportLimit() int {
+	if s.ReportMaxChars <= 0 {
+		return DefaultReportMaxChars
+	}
+	return s.ReportMaxChars
+}
+
+// SubagentLLM returns the LLM settings workers run on, and whether a worker
+// profile is configured at all.
+func (s *Settings) SubagentLLM() (LLMSettings, bool) {
+	if s.Subagent.Profile == "" {
+		return LLMSettings{}, false
+	}
+	p, ok := s.Profiles[s.Subagent.Profile]
+	return p, ok
+}
+
+// validateSubagent checks the worker configuration. Only the profile in use is
+// checked: an unused one may well name a key this machine does not have.
+func validateSubagent(settings *Settings) error {
+	sub := settings.Subagent
+	if sub.Profile == "" {
+		return nil
+	}
+	p, ok := settings.Profiles[sub.Profile]
+	if !ok {
+		return fmt.Errorf("subagent.profile names %q, but there is no [profiles.%s] table", sub.Profile, sub.Profile)
+	}
+	if err := validateWorkerProfile("profiles."+sub.Profile, p); err != nil {
+		return err
+	}
+	if sub.MaxParallel < 0 || sub.MaxParallel > MaxSubagentParallel {
+		return fmt.Errorf("subagent.max_parallel = %d; want 1 to %d", sub.MaxParallel, MaxSubagentParallel)
+	}
+	if sub.ReportMaxChars < 0 {
+		return errors.New("subagent.report_max_chars must be zero (default) or positive")
+	}
+	for _, pattern := range sub.MCPTools {
+		if server, name, found := strings.Cut(pattern, ":"); !found || server == "" || name == "" {
+			return fmt.Errorf("subagent.mcp_tools entry %q; want \"server:tool\" or \"server:*\"", pattern)
+		}
+	}
+	return nil
+}
+
+// validateWorkerProfile checks an LLM profile a worker is about to run on.
+func validateWorkerProfile(where string, p LLMSettings) error {
+	if _, direct := defaultAPIKeyEnv[p.Backend]; !direct {
+		return fmt.Errorf("%s.backend = %q; a worker needs 'openai', 'anthropic' or 'gemini'", where, p.Backend)
+	}
+	if p.Model == "" {
+		return fmt.Errorf("%s.model is required", where)
+	}
+	if !IsValidEffort(p.Effort) {
+		return fmt.Errorf("%s.effort = %q; want one of %v", where, p.Effort, ValidEfforts)
+	}
+	if p.ContextWindow < 0 {
+		return fmt.Errorf("%s.context_window must be zero (default) or positive", where)
+	}
+	if err := validateAPIKey(p); err != nil {
+		return fmt.Errorf("%s: %w", where, err)
+	}
+	return nil
 }
 
 // ValidEfforts lists klein's effort scale, lowest to highest (empty = backend
@@ -956,7 +1062,15 @@ func ValidateSettings(settings *Settings) error {
 		)
 	}
 
+	if settings.LLM.ContextWindow < 0 {
+		return errors.New("llm.context_window must be zero (default) or positive")
+	}
+
 	if err := validateAPIKey(settings.LLM); err != nil {
+		return err
+	}
+
+	if err := validateSubagent(settings); err != nil {
 		return err
 	}
 

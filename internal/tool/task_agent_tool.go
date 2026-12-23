@@ -47,7 +47,24 @@ type TaskAgentToolManager struct {
 	callback TaskCallback
 	catalog  AgentCatalogProvider
 	tools    map[message.ToolName]message.Tool
+	// worker names the LLM subagents run on when it is not the session's own.
+	worker string
+	// foreground drops run_in_background, for a caller that has no later turn
+	// to receive a detached result in.
+	foreground bool
 }
+
+// NewForegroundTaskAgentToolManager is NewTaskAgentToolManager for a caller
+// that always waits for the result.
+func NewForegroundTaskAgentToolManager() *TaskAgentToolManager {
+	m := NewTaskAgentToolManager()
+	m.foreground = true
+	return m
+}
+
+// SetWorker tells the caller that subagents are read-only workers on another
+// model, which changes what is worth delegating and how to use the answer.
+func (m *TaskAgentToolManager) SetWorker(model string) { m.worker = model }
 
 // NewTaskAgentToolManager constructs a manager with no callback wired. The
 // callback is set after the parent *app.Agent exists because the callback
@@ -105,6 +122,13 @@ func (t *taskAgentTool) Description() message.ToolDescription {
 		"definition, and returns a final answer as text. " +
 		"Subagents cannot spawn further subagents.\n\n")
 
+	if t.manager.worker != "" {
+		fmt.Fprintf(&b, "Subagents run on a separate worker model (%s) and can only read: files, "+
+			"searches, the web, and read-only MCP tools. Delegate reading that would fill your own "+
+			"context, and ask for conclusions with `file:line` references. You receive a short report; "+
+			"check any claim you are going to rely on.\n\n", t.manager.worker)
+	}
+
 	// The listing names agent-kind definitions only, but dispatch accepts any
 	// definition permitting subagent mode — skills included. So an empty
 	// listing means "nothing curated to delegate to", never "this tool is
@@ -148,7 +172,7 @@ func formatAgentTools(tools []string) string {
 }
 
 func (t *taskAgentTool) Arguments() []message.ToolArgument {
-	return []message.ToolArgument{
+	args := []message.ToolArgument{
 		{
 			Name: "subagent_type",
 			Description: "Name of the subagent to invoke, exactly as listed under " +
@@ -169,7 +193,12 @@ func (t *taskAgentTool) Arguments() []message.ToolArgument {
 			Required:    true,
 			Type:        argTypeString,
 		},
-		{
+	}
+	if t.manager.foreground {
+		return args
+	}
+	return append(args,
+		message.ToolArgument{
 			Name: argRunInBackground,
 			Description: "Run detached and return an id immediately instead of waiting. " +
 				"Use it when the work is slow and unrelated to your next step; read the " +
@@ -177,8 +206,7 @@ func (t *taskAgentTool) Arguments() []message.ToolArgument {
 				"find — if asked before it finishes, say it is still running.",
 			Required: false,
 			Type:     argTypeBoolean,
-		},
-	}
+		})
 }
 
 func (t *taskAgentTool) Handler() func(ctx context.Context, args message.ToolArgumentValues) (message.ToolResult, error) {

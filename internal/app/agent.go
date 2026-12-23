@@ -107,6 +107,12 @@ type Agent struct {
 	ambiguousCommands map[string]bool
 	ambiguousAgents   map[string]bool
 	agentRuns         *agentRunRegistry
+
+	// worker is the LLM subagents run on when it is not the session's own.
+	worker *worker
+	// turnCtx is the running whole-agent backend turn; see beginTurn.
+	turnCtx context.Context //nolint:containedctx // the turn's lifetime is exactly what is being shared
+	turnMu  sync.Mutex
 }
 
 // WorkingDir returns the agent's working directory.
@@ -257,6 +263,23 @@ func (a *Agent) runSubagent(
 		maxIterations = DefaultAgentMaxIterations
 	}
 
+	llm := a.llmClient
+	var guard *tool.WorkerGuard
+	if a.worker != nil {
+		release, acquireErr := a.worker.acquire(ctx)
+		if acquireErr != nil {
+			return "", acquireErr
+		}
+		defer release()
+		if guard, err = a.newWorkerGuard(def, subToolManager); err != nil {
+			return "", err
+		}
+		llm, subToolManager = a.worker.llm, guard
+		if a.settings.Agent.MaxIterations > maxIterations {
+			maxIterations = a.settings.Agent.MaxIterations
+		}
+	}
+
 	label := def.Name
 	if def.PluginName != "" {
 		label = def.PluginName + ":" + def.Name
@@ -272,8 +295,11 @@ func (a *Agent) runSubagent(
 	if prompt := def.RenderContent("", a.workingDir); prompt != "" {
 		subState.AddMessage(message.NewSystemMessage(prompt))
 	}
+	if guard != nil {
+		subState.AddMessage(message.NewSystemMessage(workerInstructions(guard)))
+	}
 
-	llmWithTools, err := client.NewClientWithToolManager(a.llmClient, subToolManager)
+	llmWithTools, err := client.NewClientWithToolManager(llm, subToolManager)
 	if err != nil {
 		return "", fmt.Errorf("agent %s: failed to create LLM client: %w", label, err)
 	}
@@ -291,8 +317,14 @@ func (a *Agent) runSubagent(
 	// background agent, or when this run is detached and nobody is at the
 	// prompt to answer. The frontmatter tool list is the surface area the user
 	// opted into; foreground runs keep the normal approval workflow.
-	if def.Background || opts.SkipApproval {
+	// A worker's guard has already decided what may run.
+	if def.Background || opts.SkipApproval || guard != nil {
 		reactClient.SetSkipApproval(true)
+	}
+	if a.worker != nil {
+		reactClient.SetToolResultTransform(
+			tool.NewToolResultStorage(a.worker.dir, a.settings.Agent.MaxToolResultRunes).MaybeOffload,
+		)
 	}
 
 	eventEmitter.AddHandler(func(event events.AgentEvent) {
@@ -323,7 +355,22 @@ func (a *Agent) runSubagent(
 		return "", err
 	}
 	fmt.Fprintf(writer, "  [agent:%s] Done\n", label)
+	if guard != nil {
+		return a.worker.report(a.worker.nextID(), result.Content(), guard), nil
+	}
 	return result.Content(), nil
+}
+
+// newWorkerGuard bounds a worker's tools, refusing a definition that would be
+// left with none.
+func (a *Agent) newWorkerGuard(def *skill.Definition, tools domain.ToolManager) (*tool.WorkerGuard, error) {
+	files := tool.NewFileSystemToolManager(
+		a.fsRepo, agentFileSystemConfig(a.workingDir, a.memoryDir, a.worker.dir), a.workingDir)
+	guard := tool.NewWorkerGuard(tools, files, tool.WorkerPolicy{MCPTools: a.worker.settings.MCPTools})
+	if len(guard.GetTools()) == 0 {
+		return nil, fmt.Errorf("subagent %q: none of its tools are available to a worker, which can only read", def.Name)
+	}
+	return guard, nil
 }
 
 // DispatchTask resolves a name for the Task tool and runs it as a subagent.
@@ -341,6 +388,16 @@ func (a *Agent) DispatchTask(ctx context.Context, req tool.TaskRequest) (string,
 				name, strings.Join(other.ModeNames(), ", "))
 		}
 		return "", fmt.Errorf("agent %q not found", name)
+	}
+	// A whole-agent backend waits for the result inside its turn, so its runs
+	// end with the turn and are never detached.
+	if a.codexBackend != nil {
+		turnCtx, done, err := a.withinTurn(ctx)
+		if err != nil {
+			return "", err
+		}
+		defer done()
+		return a.RunSubagent(turnCtx, def, task, nil, 0)
 	}
 	// A definition marked `background: true` detaches by default; the caller
 	// can also ask for it per dispatch.
@@ -490,6 +547,10 @@ type AgentOptions struct {
 	// LLMClient overrides client construction; when nil the client is built from
 	// Settings.LLM. Mainly for tests and custom wiring.
 	LLMClient domain.LLM
+
+	// WorkerLLMClient overrides the client built from subagent.profile. It only
+	// applies when that is set.
+	WorkerLLMClient domain.LLM
 
 	// AgentBackend provisions a whole-agent backend (e.g. codex). When non-nil,
 	// its EnsureBackendProcess is called and the resulting runner routes turns
@@ -838,6 +899,15 @@ func NewAgentWithOptions(ctx context.Context, opts AgentOptions) (*Agent, func()
 	memoryDir := computeMemoryDir(isInteractiveMode, workingDir)
 	toolResultsDir := computeToolResultsDir(isInteractiveMode, workingDir)
 
+	subWorker, removeWorkerDir, err := newWorker(settings, opts.WorkerLLMClient, toolResultsDir)
+	if err != nil {
+		return nil, cleanup, err
+	}
+	readableResults := toolResultsDir
+	if subWorker != nil {
+		readableResults = subWorker.dir // the same directory, or a temporary one
+	}
+
 	// Load roles and skills (embedded + filesystem) before creating tool
 	// managers. Both land in one registry: Invoke resolves a name without caring
 	// whether it is the session's startup role or a skill reached mid-session.
@@ -862,7 +932,7 @@ func NewAgentWithOptions(ctx context.Context, opts AgentOptions) (*Agent, func()
 
 	// Build every tool manager (universal + specialized + MCP) and the
 	// composite/deferred views the ReAct loop binds per skill.
-	tools := buildAgentTools(opts, skills, memoryDir, toolResultsDir)
+	tools := buildAgentTools(opts, skills, memoryDir, readableResults)
 
 	// Create or restore shared message state with session persistence
 	sharedState, sessionFilePath := newSharedSessionState(
@@ -895,11 +965,17 @@ func NewAgentWithOptions(ctx context.Context, opts AgentOptions) (*Agent, func()
 		memoryDir:          memoryDir,
 		toolResultsDir:     toolResultsDir,
 		skipContext:        opts.SkipContext,
+		worker:             subWorker,
 	}
 
-	cleanup, err = a.wireToolsAndBackend(ctx, tools, opts.AgentBackend)
+	stopBackend, err := a.wireToolsAndBackend(ctx, tools, opts.AgentBackend)
+	cleanup = func() {
+		stopBackend()
+		removeWorkerDir()
+	}
 	if err != nil {
-		return nil, cleanup, err
+		cleanup()
+		return nil, func() {}, err
 	}
 
 	return a, cleanup, nil
@@ -917,6 +993,9 @@ func (a *Agent) wireToolsAndBackend(
 	// constructed.
 	tools.taskAgent.SetCallback(a.DispatchTask)
 	tools.taskAgent.SetCatalogProvider(a.AgentCatalog)
+	if a.worker != nil {
+		tools.taskAgent.SetWorker(a.worker.llm.ModelID())
+	}
 	tools.agentRuns.SetCallbacks(tool.AgentRunCallbacks{
 		List:   a.ListAgentRuns,
 		Output: a.AgentRunOutput,
@@ -928,7 +1007,7 @@ func (a *Agent) wireToolsAndBackend(
 	if backend == nil {
 		return func() {}, nil
 	}
-	runner, cleanup, err := backend.EnsureBackendProcess(ctx, a.workingDir)
+	runner, cleanup, err := backend.EnsureBackendProcess(ctx, a.workingDir, a.directorTools()...)
 	if err != nil {
 		return func() {}, fmt.Errorf("failed to start agent backend: %w", err)
 	}
@@ -1639,6 +1718,8 @@ func (a *Agent) invokeCodex(
 	emitter := events.NewSimpleEventEmitter()
 	a.setupEventHandlers(emitter)
 
+	endTurn := a.beginTurn(ctx)
+	defer endTurn()
 	newThreadID, response, err := a.codexBackend.RunTurn(ctx, threadID, userInput, devInstr, emitter.EmitEvent)
 	if err != nil {
 		// Forward to the external handler only (Connect server / gateway rely on

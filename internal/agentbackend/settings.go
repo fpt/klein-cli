@@ -37,6 +37,9 @@ type RunnerOptions struct {
 	// machine. Passing the live manager makes the backend's call land on the
 	// connection klein already holds.
 	ProxiedTools []domain.ToolManager
+	// AgentTools are the managers the agent contributes (Task, when subagents
+	// run on a worker). Always advertised, never deferred.
+	AgentTools []domain.ToolManager
 }
 
 // backendLogger converts klein's logger into the client's Logger interface.
@@ -288,6 +291,7 @@ func NewRunnerFromSettings(
 	ctx context.Context, settings *config.Settings, workingDir string, opts RunnerOptions,
 ) (*agentserver.Runner, error) {
 	advertisedManagers, deferredManagers := splitOfferedManagers(settings, workingDir, opts.ProxiedTools)
+	advertisedManagers = append(advertisedManagers, opts.AgentTools...)
 	nativeTools := newSplitToolHost(
 		tool.NewCompositeToolManager(advertisedManagers...),
 		tool.NewCompositeToolManager(deferredManagers...),
@@ -317,6 +321,7 @@ func NewRunnerFromSettings(
 	}
 
 	warnUnproxiedStdioServers(opts.Logger, settings.MCP.Servers, settings.AppServer.ProxyMCPServers, address)
+	warnUnsharedServers(opts.Logger, settings)
 
 	// Wrapped, not raw: klein now runs tools the backend used to run itself, and
 	// the approval that came with them has to come from somewhere.

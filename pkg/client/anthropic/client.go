@@ -30,6 +30,8 @@ type AnthropicCore struct {
 	effort    string // klein reasoning effort; steers adaptive thinking on Claude 5
 	// noImages is set for a model without image input (llm.vision = false).
 	noImages bool
+	// configuredWindow is llm.context_window, or 0 when unset.
+	configuredWindow int
 
 	// lastUsage is shared by all wrappers built from this core so token usage
 	// reported via the original client stays accurate even when per-invocation
@@ -139,6 +141,9 @@ func (c *AnthropicClient) ModelID() string { return c.model }
 
 // ContextWindowProvider implementation
 func (c *AnthropicClient) MaxContextTokens() int {
+	if c.configuredWindow > 0 {
+		return c.configuredWindow
+	}
 	return contextWindow
 }
 
@@ -223,6 +228,12 @@ func (c *AnthropicClient) SupportsVision() bool {
 
 // DisableImageInput marks the model as text-only (llm.vision = false).
 func (c *AnthropicCore) DisableImageInput() { c.noImages = true }
+
+// SetContextWindow sets the model's context size (llm.context_window).
+func (c *AnthropicCore) SetContextWindow(tokens int) { c.configuredWindow = tokens }
+
+// ConfiguredContextTokens implements domain.ConfiguredContextWindow.
+func (c *AnthropicCore) ConfiguredContextTokens() int { return c.configuredWindow }
 
 // ChatWithThinking sends a message to Claude with thinking control
 func (c *AnthropicClient) Chat(ctx context.Context, messages []message.Message, enableThinking bool, thinkingChan chan<- string) (message.Message, error) {

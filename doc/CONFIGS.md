@@ -26,7 +26,7 @@ go run klein/main.go [flags] [prompt]
 |------|------|---------|-------------|
 | `-b`, `--backend` | string | `""` | LLM backend: `openai`, `anthropic`, `gemini`, `codex`, `appserver` |
 | `-m`, `--model` | string | `""` | Model name (overrides settings file) |
-| `-r`, `--role` | string | `"code"` | Role (startup prompt) to open the session with: `code`, `cad`, `claw`, `game`, `review`, or any startup-capable agent (`explore`, `plan`, `general-purpose`). Naming a *skill* is rejected — see [§4](#4-roles-and-skills) |
+| `-r`, `--role` | string | `"code"` | Role (startup prompt) to open the session with: `code`, `cad`, `claw`, `director`, `game`, `review`, or any startup-capable agent (`explore`, `plan`, `general-purpose`). Naming a *skill* is rejected — see [§4](#4-roles-and-skills) |
 | `--workdir` | string | `"."` | Working directory for all file operations |
 | `--settings` | string | `""` | Path to a settings file (see [§2](#2-settings-toml)). Parsed as TOML whatever the file is named — the extension carries no meaning, and a `.json` passed here fails to parse rather than falling back. |
 | `--allowed-tools` | string | `""` | Comma-separated tool names, overrides skill's `allowed-tools` |
@@ -101,6 +101,7 @@ The `claw` object configures the `klein claw` gateway; see
 | `vision` | bool | `true` | `false` declares the model text-only: images (tool screenshots, pasted pictures) are replaced by a note saying they were omitted, instead of being sent to a server that rejects them |
 | `thinking` | bool | `true` | Enable thinking mode when model supports it |
 | `max_tokens` | int | `0` | Max response tokens; `0` = model default |
+| `context_window` | int | `0` | Context size in tokens. Set it for a server whose model klein does not know: klein then compacts the conversation itself before it overflows. `0` = klein's own value for the backend |
 
 **Local / OpenAI-compatible servers.** `openai` names the protocol, not the
 vendor: llama.cpp, vLLM and similar servers that speak the Chat Completions /
@@ -501,6 +502,50 @@ session starts empty, `--continue` resumes it, and `/clear` empties it. A
 subagent keeps its own list, and gets the task tools only when its definition
 names them or the mode is `preload`. Design: `doc/task_management_design.md`.
 
+### `profiles` and `subagent` — subagents on a second LLM
+
+A session can direct subagents that run on a different model, for example codex
+directing a local one. File reads and tool output stay in the subagent's
+context; the session gets a short report. Design:
+`doc/director_worker_design.md`.
+
+```toml
+[llm]                              # the director
+backend = "codex"
+
+[profiles.local]                   # same fields as [llm]
+backend        = "openai"
+model          = "local-model"
+base_url       = "http://gpu-box.local:8080/v1"
+api_key_env    = "LOCAL_LLM_API_KEY"
+context_window = 32768
+
+[subagent]
+profile = "local"
+
+[appserver]                        # applies to codex as well
+proxy_mcp_servers = ["*"]          # one MCP connection for both models
+defer_mcp_tools   = true
+```
+
+Start it with `klein -r director`; any other role works too.
+
+`[subagent]` fields:
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `profile` | string | — | The `[profiles.<name>]` entry subagents run on. Must be a direct backend (`openai`, `anthropic`, `gemini`). Unset: subagents use the session's LLM |
+| `mcp_tools` | string[] | — | MCP tools a worker may call although they do not declare themselves read-only, as `"server:tool"` or `"server:*"` |
+| `max_parallel` | int | `1` | Concurrent workers, at most 3 |
+| `report_max_chars` | int | `4000` | Report length. A longer one is saved to a file the report names |
+
+With a profile set, subagents are **read-only**: no `Write`, `Edit` or `Bash`,
+and only MCP tools that declare `readOnlyHint` or are listed in `mcp_tools`. The
+worker's tools run in klein's process, so the model server needs no access to
+your files. What the worker reads is sent to that server as prompt text.
+
+`klein claw` and `--serve` do not offer workers to a codex or app-server session.
+
 ### `mcp` — MCP server integration
 
 `mcp` is a **map of server name → config**, matching the Claude Code / Cursor
@@ -793,7 +838,7 @@ message with `/<skill>`, and `schedules[].skill` picks one for a scheduled turn.
 | | Role | Skill |
 |---|---|---|
 | File | `roles/{name}/ROLE.md` | `skills/{name}/SKILL.md` |
-| Built-in | `code`, `cad`, `claw`, `game`, `review` | `github`, `web`, `report`, `research-stock`, `market-narratives`, `create-skill` |
+| Built-in | `code`, `cad`, `claw`, `director`, `game`, `review` | `github`, `web`, `report`, `research-stock`, `market-narratives`, `create-skill` |
 | Chosen | Once, at startup | Any time, per turn |
 | Selected by | `-r`, `klein claw`, `klein review` | `ReadSkill`, `/<skill>`, `schedules[].skill` |
 | Listed in `/list` | No | Yes |
@@ -804,7 +849,7 @@ session:
 ```
 $ klein -r report
 Error: "report" is a skill, not a role — roles start a session, skills are used
-within one (roles: cad, claw, code, game, review)
+within one (roles: cad, claw, code, director, game, review)
 ```
 
 Both kinds are searched in the same priority order (last wins), with `roles` or

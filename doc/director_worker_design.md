@@ -1,6 +1,6 @@
 # Director / worker design
 
-Status: proposed. Nothing here is implemented.
+Status: phase 1 (read-only worker) is implemented. Phases 2 and 3 are not.
 
 ## Summary
 
@@ -103,7 +103,8 @@ run outlives the turn that would review it.
 ### What reaches the director's thread
 
 - The worker's final text, capped at `report_max_chars`. Anything longer is
-  saved by klein under the project's `agent_runs/`, and the report names the file.
+  saved by klein to a file the report names: in the project's `tool_results/`, or a
+  temporary directory in one-shot mode.
 - A footer written by klein, not the worker: files changed with line counts, and
   calls that were denied. The director never relies on the worker's own account
   of what it touched.
@@ -249,9 +250,11 @@ app-server as the worker, and a profile per agent definition.
 Read in the source: klein at `7091760`, and a codex checkout from 2026-11-12. The
 installed codex is 0.179.0 and may differ from that checkout.
 
-Still to try before phase 1:
+Tried with codex 0.179.0 as the director and a local Qwen4 35B as the worker:
+delegation, streaming tool calls over `/v1/responses`, and the report coming back.
+The director then checked the cited line itself.
 
-- A dynamic tool call lasting more than 10 minutes against the installed codex.
-- Whether the LLM server handles `/v1/responses` with streaming tool calls, and
-  how it fails when the context overflows.
+Still to try:
+
+- How the LLM server fails when the context overflows.
 - Whether the worker model follows a denial instead of retrying the same call.

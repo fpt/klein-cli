@@ -3,6 +3,7 @@ package agentbackend
 import (
 	"strings"
 
+	"github.com/fpt/klein-cli/internal/config"
 	"github.com/fpt/klein-cli/internal/tool"
 	"github.com/fpt/klein-cli/pkg/agent/domain"
 	pkgLogger "github.com/fpt/klein-cli/pkg/logger"
@@ -122,6 +123,30 @@ func warnUnproxiedStdioServers(
 		"stdio MCP servers will be launched by the app-server on its own machine, not here — "+
 			"add them to appserver.proxy_mcp_servers to run them locally instead",
 		"servers", strings.Join(remote, " "), "address", address)
+}
+
+// warnUnsharedServers reports stdio MCP servers that will run twice: once here,
+// for the workers subagent.profile sets up, and once started by the backend for
+// itself. A server that holds state (an open document, a browser) then shows
+// each side a different one.
+func warnUnsharedServers(logger *pkgLogger.Logger, settings *config.Settings) {
+	if _, ok := settings.SubagentLLM(); !ok || logger == nil {
+		return
+	}
+	skip := proxySkipper(settings.AppServer.ProxyMCPServers)
+	var twice []string
+	for _, s := range settings.MCP.Servers {
+		if launchedRemotely(s, skip) {
+			twice = append(twice, s.Name)
+		}
+	}
+	if len(twice) > 0 {
+		logger.Warn(
+			"MCP servers will run as separate copies for the director and its workers — "+
+				"add them to appserver.proxy_mcp_servers to share one",
+			"servers", strings.Join(twice, " "),
+		)
+	}
 }
 
 // launchedRemotely reports whether this server would be started by the backend

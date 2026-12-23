@@ -29,6 +29,12 @@ type ContextWindowProvider interface {
 	MaxContextTokens() int
 }
 
+// ConfiguredContextWindow is an optional extension reporting the context size
+// the user configured (llm.context_window), or 0 when it was left to the client.
+type ConfiguredContextWindow interface {
+	ConfiguredContextTokens() int
+}
+
 // ModelIdentifier is an optional extension that clients can implement to
 // return a stable identifier for the underlying model. This can be used for
 // telemetry and to compose cache keys.

@@ -237,7 +237,7 @@ func TestWorker_ParallelRunsHaveTheirOwnClients(t *testing.T) {
 	settings := config.GetDefaultSettings()
 	settings.Profiles = map[string]config.LLMSettings{"local": {Backend: "openai", Model: "m", BaseURL: "http://localhost:1"}}
 	settings.Subagent = config.SubagentSettings{Profile: "local", MaxParallel: parallel}
-	w, cleanup, err := newWorker(settings, nil, t.TempDir())
+	w, cleanup, err := newWorker(settings, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

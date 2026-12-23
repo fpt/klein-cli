@@ -41,7 +41,7 @@ type worker struct {
 // run on the session's LLM. dir is used when non-empty; otherwise (one-shot
 // mode, which has no project directory) a temporary one is made, and the
 // returned cleanup removes it.
-func newWorker(settings *config.Settings, llm domain.LLM, dir string) (*worker, func(), error) {
+func newWorker(settings *config.Settings, dir string) (*worker, func(), error) {
 	noop := func() {}
 	if settings == nil {
 		return nil, noop, nil
@@ -53,12 +53,9 @@ func newWorker(settings *config.Settings, llm domain.LLM, dir string) (*worker, 
 	model := ""
 	slots := make(chan domain.LLM, settings.Subagent.Parallel())
 	for range cap(slots) {
-		c := llm
-		if c == nil {
-			var err error
-			if c, err = client.NewLLMClient(profile); err != nil {
-				return nil, noop, fmt.Errorf("subagent profile %q: %w", settings.Subagent.Profile, err)
-			}
+		c, err := client.NewLLMClient(profile)
+		if err != nil {
+			return nil, noop, fmt.Errorf("subagent profile %q: %w", settings.Subagent.Profile, err)
 		}
 		slots <- c
 		model = c.ModelID()

@@ -616,10 +616,6 @@ type AgentOptions struct {
 	// Settings.LLM. Mainly for tests and custom wiring.
 	LLMClient domain.LLM
 
-	// WorkerLLMClient overrides the client built from subagent.profile. It only
-	// applies when that is set.
-	WorkerLLMClient domain.LLM
-
 	// AgentBackend provisions a whole-agent backend (e.g. codex). When non-nil,
 	// its EnsureBackendProcess is called and the resulting runner routes turns
 	// instead of the ReAct loop. nil means the ReAct loop handles every turn.
@@ -970,7 +966,7 @@ func NewAgentWithOptions(ctx context.Context, opts AgentOptions) (*Agent, func()
 	memoryDir := computeMemoryDir(isInteractiveMode, workingDir)
 	toolResultsDir := computeToolResultsDir(isInteractiveMode, workingDir)
 
-	subWorker, removeWorkerDir, err := newWorker(settings, opts.WorkerLLMClient, toolResultsDir)
+	subWorker, removeWorkerDir, err := newWorker(settings, toolResultsDir)
 	if err != nil {
 		return nil, cleanup, err
 	}

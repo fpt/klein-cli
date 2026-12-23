@@ -647,6 +647,22 @@ func resumeLatestSession(
 	return sharedState, latest
 }
 
+// HasEarlierSessions reports whether this project has a klein session other
+// than the current one. The Claude Code history import is offered only on a
+// clean start: a project that already has klein history resumes it with
+// --continue instead of being asked again on every fresh run.
+func (a *Agent) HasEarlierSessions() bool {
+	userConfig, err := config.DefaultUserConfig()
+	if err != nil {
+		return false
+	}
+	latest, err := userConfig.LatestProjectSessionFile(a.workingDir)
+	if err != nil || latest == "" {
+		return false
+	}
+	return latest != a.sessionFilePath
+}
+
 // agentTools bundles the tool managers an Agent keeps references to after
 // construction, plus the composite/deferred views the ReAct loop binds per skill.
 type agentTools struct {

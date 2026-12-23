@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -261,14 +262,18 @@ func (a *MCPToolAdapter) Description() message.ToolDescription {
 	return message.ToolDescription(fmt.Sprintf("[%s] %s", a.serverName, a.mcpTool.Description))
 }
 
-// Arguments returns the tool arguments converted from MCP schema
+// Arguments returns the tool arguments converted from MCP schema, in name
+// order. The clients build a schema's `required` list in this order, and it is
+// part of the prompt prefix: ranging the map directly changed the prefix from
+// request to request and lost the prompt cache.
 func (a *MCPToolAdapter) Arguments() []message.ToolArgument {
 	// Convert MCP tool schema to domain ToolArgument format
 	var args []message.ToolArgument
 
 	// Extract properties from MCP input schema
 	if a.mcpTool.InputSchema.Properties != nil {
-		for propName, propSchema := range a.mcpTool.InputSchema.Properties {
+		for _, propName := range slices.Sorted(maps.Keys(a.mcpTool.InputSchema.Properties)) {
+			propSchema := a.mcpTool.InputSchema.Properties[propName]
 			arg := message.ToolArgument{
 				Name:        message.ToolName(propName),
 				Description: message.ToolDescription(getSchemaDescription(propSchema)),

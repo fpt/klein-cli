@@ -11,6 +11,7 @@ import (
 	"github.com/fpt/klein-cli/internal/app"
 	"github.com/fpt/klein-cli/internal/config"
 	connectserver "github.com/fpt/klein-cli/internal/connectrpc"
+	"github.com/fpt/klein-cli/internal/console"
 	"github.com/fpt/klein-cli/internal/gateway"
 	"github.com/fpt/klein-cli/internal/infra"
 	"github.com/fpt/klein-cli/internal/mcp"
@@ -204,7 +205,7 @@ func runClawREPL(args []string) int {
 	}
 
 	ctx := context.Background()
-	out := os.Stdout
+	out := console.NewGate(os.Stdout)
 
 	settings, err := config.LoadSettings(*settingsPath)
 	if err != nil {
@@ -254,7 +255,7 @@ func runClawREPL(args []string) int {
 	backendOpts := agentbackend.RunnerOptions{
 		ApprovalPolicy: agentserver.ApprovalOnRequest,
 		Approver: agentbackend.WithAutoApprove(
-			settings.AutoApproveCommands, logger, terminalApprover{backend: settings.LLM.Backend}),
+			settings.AutoApproveCommands, logger, newTerminalApprover(settings.LLM.Backend, out)),
 		ProxiedTools: proxiedMCPTools(integration, settings),
 	}
 	a, cleanup, err := app.NewAgentWithOptions(ctx, app.AgentOptions{

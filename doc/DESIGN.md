@@ -569,8 +569,16 @@ The backend goes on working while it waits for an answer, and so do its
 subagents. So the interactive surfaces send all streamed output, the console log
 included, through a `console.Gate`, and a prompt holds it until it is answered:
 otherwise the question scrolls away and a waiting klein looks like a hung one.
-`Agent.Invoke` opens the gate when the turn ends, because Ctrl+C cannot interrupt
-the prompt's read of the terminal and the hold would outlive the turn.
+`Agent.Invoke` opens the gate when the turn ends, which also dismisses a prompt
+still on screen; so does the backend withdrawing the request.
+
+The keyboard has one reader, `console.Stdin()`, for the REPL and every prompt. A
+read of a terminal cannot be called off, so a dismissed prompt that read it
+directly would leave a read behind to take the next thing typed. `console.Input`
+keeps that read and gives what it brings to whoever has the input by then. A
+prompt takes a `Lease`; reading `os.Stdin` anywhere else brings the bug back.
+Prompts that authorize something first `Discard` what was typed before they
+appeared, so typing ahead cannot approve a command nobody has read about.
 
 **Auto-approving trusted commands: `auto_approve_commands`.** A top-level list of
 command prefixes an app-server backend may run without asking. It is deliberately

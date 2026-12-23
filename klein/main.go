@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -667,9 +668,6 @@ func loadPluginsFromFlags(marketplace string, pluginDirs []string, logger *pkgLo
 }
 
 // terminalApprover prompts the user (y/N) for a backend's on-request approvals.
-// It reads a line from in byte-by-byte so it doesn't buffer ahead of the
-// REPL's readline (the two never read concurrently — the approver only runs
-// mid-turn, while readline is idle).
 //
 // gate is what the session's output goes through. The backend keeps working
 // while it waits for an answer, and so do its subagents: without holding their
@@ -677,12 +675,12 @@ func loadPluginsFromFlags(marketplace string, pluginDirs []string, logger *pkgLo
 type terminalApprover struct {
 	backend string
 	gate    *console.Gate
-	in      io.Reader
+	in      *console.Input
 	out     io.Writer
 }
 
 func newTerminalApprover(backend string, gate *console.Gate) terminalApprover {
-	return terminalApprover{backend: backend, gate: gate, in: os.Stdin, out: os.Stdout}
+	return terminalApprover{backend: backend, gate: gate, in: console.Stdin(), out: os.Stdout}
 }
 
 // approvalPhrase turns the kind of request into the words the prompt uses. The
@@ -695,40 +693,33 @@ func approvalPhrase(kind agentserver.ApprovalKind) string {
 	return "run a command"
 }
 
-// Approve blocks on the user. Once asked, ctx is not watched: the read is on stdin, which
-// has no cancellation, and abandoning the prompt would leave the terminal
-// consuming the user's keystrokes into nothing.
+// Approve blocks on the user, until the backend withdraws the request or the turn
+// ends. Only an answer typed while the question is on screen counts.
 func (t terminalApprover) Approve(ctx context.Context, req agentserver.ApprovalRequest) bool {
-	release, ok := t.gate.Hold()
+	asking, release, ok := t.gate.Hold(ctx)
 	if !ok {
-		return false // the turn ended while another prompt was up
+		return false // it was withdrawn while another prompt was up
 	}
-	if ctx.Err() != nil {
-		release()
-		return false // the backend withdrew the request while another prompt was up
+	defer release()
+	keys, err := t.in.Lease(asking)
+	if err != nil {
+		return false
 	}
+	defer keys.Close()
+	if !keys.Discard() {
+		return false // Ctrl+C
+	}
+
 	fmt.Fprintf(t.out, "\n🔐 %s wants to %s:\n    %s\nApprove? [y/N] ",
 		t.backend, approvalPhrase(req.Kind), req.Summary)
-	var b []byte
-	buf := make([]byte, 1)
-	for {
-		n, err := t.in.Read(buf)
-		if n > 0 {
-			if buf[0] == '\n' {
-				break
-			}
-			if buf[0] != '\r' {
-				b = append(b, buf[0])
-			}
-		}
-		if err != nil {
-			break
-		}
+	line, err := bufio.NewReader(keys).ReadString('\n')
+	if ctx.Err() != nil {
+		fmt.Fprintln(t.out, "\n(no longer needed)")
 	}
-	if !release() {
-		return false // typed after the turn was cancelled, so not an answer to this
+	if !release() || err != nil {
+		return false // a line cut short is not an answer
 	}
-	ans := strings.ToLower(strings.TrimSpace(string(b)))
+	ans := strings.ToLower(strings.TrimSpace(line))
 	return ans == "y" || ans == "yes"
 }
 

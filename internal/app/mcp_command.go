@@ -3,9 +3,9 @@ package app
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 
+	"github.com/fpt/klein-cli/internal/console"
 	"github.com/fpt/klein-cli/pkg/agent/domain"
 )
 
@@ -60,11 +60,14 @@ func mcpLoginCommand(a *Agent, args []string) {
 		return
 	}
 
-	// os.Stdin rather than a reader of the REPL's own: the REPL's reader is
-	// mid-loop on this terminal, and taking a line from underneath it would
-	// consume the user's next prompt instead of the pasted code.
+	keys, err := console.Stdin().Lease(context.Background())
+	if err != nil {
+		fmt.Fprintf(out, "❌ %v\n", err)
+		return
+	}
+	defer keys.Close()
 	if err := RunMCPLogin(context.Background(), srv, MCPLoginOptions{
-		Paste: paste, NoBrowser: noBrowser, In: os.Stdin, Out: out,
+		Paste: paste, NoBrowser: noBrowser, In: keys, Out: out,
 	}); err != nil {
 		fmt.Fprintf(out, "❌ %v\n", err)
 		return

@@ -9,6 +9,7 @@ import (
 
 	"github.com/chzyer/readline"
 	"github.com/fpt/klein-cli/internal/claude"
+	"github.com/fpt/klein-cli/internal/console"
 	"github.com/fpt/klein-cli/internal/tool"
 	"github.com/fpt/klein-cli/pkg/agent/domain"
 	"github.com/manifoldco/promptui"
@@ -255,7 +256,7 @@ func showCommandSelector(a *Agent) bool {
 		Searcher:  searcher,
 	}
 
-	i, _, err := prompt.Run()
+	i, _, err := runSelect(context.Background(), prompt)
 	if err != nil {
 		if err == promptui.ErrInterrupt {
 			fmt.Println("\nCancelled.")
@@ -289,7 +290,7 @@ func StartInteractiveMode(ctx context.Context, a *Agent, skillName string) {
 	pb := NewPromptBuilder(a.FilesystemRepository(), a.WorkingDir())
 
 	// Create bracketed paste reader wrapping stdin
-	pasteReader := NewBracketedPasteReader(readline.Stdin)
+	pasteReader := NewBracketedPasteReader(console.Stdin())
 
 	// Enable bracketed paste mode on the terminal
 	fmt.Print("\x1b[?2004h")
@@ -604,7 +605,7 @@ func makeUserInputHandler(w io.Writer) func(question string, options []string) (
 				},
 				Size: len(options),
 			}
-			_, result, err := prompt.Run()
+			_, result, err := runSelect(context.Background(), prompt)
 			if err != nil {
 				if err == promptui.ErrInterrupt {
 					return "", fmt.Errorf("cancelled by user")
@@ -615,8 +616,14 @@ func makeUserInputHandler(w io.Writer) func(question string, options []string) (
 		}
 
 		// Free-form text input
+		keys, err := console.Stdin().Lease(context.Background())
+		if err != nil {
+			return "", fmt.Errorf("input failed: %w", err)
+		}
+		defer keys.Close()
 		prompt := promptui.Prompt{
 			Label: question,
+			Stdin: keys,
 		}
 		result, err := prompt.Run()
 		if err != nil {
@@ -653,7 +660,7 @@ func makePlanApprovalHandler(w io.Writer) tool.PlanApprovalHandler {
 			},
 			Size: len(items),
 		}
-		_, result, err := prompt.Run()
+		_, result, err := runApproval(context.Background(), prompt)
 		if err != nil {
 			if err == promptui.ErrInterrupt {
 				return false, false, fmt.Errorf("cancelled by user")
@@ -718,7 +725,7 @@ func offerClaudeHistoryImport(a *Agent) {
 		},
 		Size: 2,
 	}
-	_, result, err := prompt.Run()
+	_, result, err := runSelect(context.Background(), prompt)
 	if err != nil || result != "Yes" {
 		return
 	}

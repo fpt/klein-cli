@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -59,7 +60,7 @@ func executeTurn(ctx context.Context, a *Agent, userInput, skillName string) (me
 	}()
 
 	response, invokeErr := a.Invoke(execCtx, userInput, skillName)
-	canceled := execCtx.Err() == context.Canceled
+	canceled := execCtx.Err() == context.Canceled || errors.Is(invokeErr, errCancelledAtPrompt)
 
 	signal.Stop(sigChan)
 	close(sigChan)

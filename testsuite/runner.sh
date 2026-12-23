@@ -109,15 +109,16 @@ error_file=$(mktemp)
 temp_test_dir=$(mktemp -d)
 echo -e "${YELLOW}🗂️  Created temporary test directory: $temp_test_dir${NC}"
 
-# Copy all test files from the testcase directory to the temp directory
-echo -e "${YELLOW}📋 Copying test files to temporary directory...${NC}"
-cp -r "$testcase_dir/"* "$temp_test_dir/"
-
-# Copy the extract_response.sh utility script to the temp directory
-if [ -f "$script_dir/extract_response.sh" ]; then
-    cp "$script_dir/extract_response.sh" "$temp_test_dir/"
-    chmod +x "$temp_test_dir/extract_response.sh"
-fi
+# Copy only the testcase's fixtures. The model works in this directory, so the
+# harness files (prompt, grading script, config) must never appear in it: models
+# do read them, and a multi-turn prompt.txt also gives away the later turns.
+echo -e "${YELLOW}📋 Copying test fixtures to temporary directory...${NC}"
+for entry in "$testcase_dir"/*; do
+    case "$(basename "$entry")" in
+        prompt.txt|check.sh|config.json|run.sh) ;;
+        *) cp -r "$entry" "$temp_test_dir/" ;;
+    esac
+done
 
 # Use the temporary directory as the working directory (complete isolation)
 test_work_dir="$temp_test_dir"
@@ -125,9 +126,9 @@ echo "Test working directory: $test_work_dir"
 
 # Note: No need for git clean since we're in a fresh temp directory
 
-# Run the test in the temporary directory using the copied files
-prompt_file="$temp_test_dir/prompt.txt"
-run_script="$temp_test_dir/run.sh"
+# Harness files are used from the testcase directory, not copied
+prompt_file="$testcase_dir/prompt.txt"
+run_script="$testcase_dir/run.sh"
 
 # Read per-testcase config.json for extra CLI flags (role, allowed_tools)
 extra_flags=""
@@ -177,10 +178,15 @@ cat "$output_file"
 echo "----------------------------------------"
 
 if [ $exit_code -eq 0 ]; then
-    # Run the check script from the test working directory (use copied check.sh)
+    # klein has exited, so the helper that check scripts call as
+    # ./extract_response.sh can go into the working directory now
+    cp "$script_dir/extract_response.sh" "$test_work_dir/"
+    chmod +x "$test_work_dir/extract_response.sh"
+
+    # Run the check script with the test working directory as its cwd
     echo -e "${YELLOW}🔍 Running validation check in: $test_work_dir${NC}"
     
-    if (cd "$test_work_dir" && TESTSUITE_DIR="$script_dir" "$temp_test_dir/check.sh" "$output_file" "$error_file"); then
+    if (cd "$test_work_dir" && TESTSUITE_DIR="$script_dir" "$testcase_dir/check.sh" "$output_file" "$error_file"); then
         echo ""
         echo -e "${GREEN}✅ PASS: $testcase_name × $backend_name${NC}"
         # Clean up temporary directory and files

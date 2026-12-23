@@ -539,9 +539,27 @@ Start it with `klein -r director`; any other role works too.
 | `max_parallel` | int | `1` | Concurrent workers, at most 3 |
 | `report_max_chars` | int | `4000` | Report length. A longer one is saved to a file the report names |
 
-With a profile set, subagents are **read-only**: no `Write`, `Edit` or `Bash`,
-and only MCP tools that declare `readOnlyHint` or are listed in `mcp_tools`. The
-worker's tools run in klein's process, so the model server needs no access to
+With a profile set, subagents are **read-only by default**: no `Write`, `Edit` or
+`Bash`, and only MCP tools that declare `readOnlyHint` or are listed in
+`mcp_tools`. The session can permit more for one `Task` call:
+
+- `write_paths` lists the files that call may change: a file, or `dir/**`. Deny
+  rules in `permissions.json` still win, and `dir/**` never covers `.git`,
+  `.klein`, `.claude`, `.agents` or `.codex`.
+- `mcp_tools` lists extra MCP tools, in the same form as the setting.
+- `resume` continues an earlier run by its id. Permissions do not carry over.
+
+klein records what a permitted call changes. The session reads it with `TaskDiff`
+and closes it with `TaskResolve` (accept or revert); until then no other task may
+write. Changes left open at the end of a turn are listed to you. The record is in
+memory only: after you quit klein, revert is no longer possible.
+
+You are asked before a grant takes effect when the session itself would have to
+ask: with codex, if `codex.sandbox_mode` is `read-only`; otherwise, unless a
+permission rule already allows it. With nobody to ask, a `read-only` codex
+session is refused.
+
+The worker's tools run in klein's process, so the model server needs no access to
 your files. What the worker reads is sent to that server as prompt text.
 
 `klein claw` and `--serve` do not offer workers to a codex or app-server session.

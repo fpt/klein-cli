@@ -66,6 +66,7 @@ type Agent struct {
 	// connection having dropped. It sits with the other bools, rather than
 	// beside the field it qualifies, so it packs into their word.
 	codexThreadIsOurs    bool
+	interactive          bool                // someone is at the terminal to answer a question
 	skipContext          bool                // --no-context: inherit no AGENTS.md, .claude history, or .klein memory
 	sessionRules         *permission.RuleSet // in-memory allow/deny rules created during this session
 	permRules            *permission.RuleSet // persistent allow/deny rules from JSON files
@@ -110,6 +111,10 @@ type Agent struct {
 
 	// worker is the LLM subagents run on when it is not the session's own.
 	worker *worker
+	// confirm asks the user a yes/no question; confirmMu keeps two worker runs
+	// from asking at once.
+	confirm   func(question string) bool
+	confirmMu sync.Mutex
 	// turnCtx is the running whole-agent backend turn; see beginTurn.
 	turnCtx context.Context //nolint:containedctx // the turn's lifetime is exactly what is being shared
 	turnMu  sync.Mutex
@@ -234,6 +239,10 @@ type subagentOptions struct {
 	// SkipApproval forces auto-approval. Background runs set it because there
 	// is no one at the prompt to answer.
 	SkipApproval bool
+	// run is the worker conversation to use and grant what it may do; without a
+	// run, a worker gets a new read-only one.
+	run   *workerRun
+	grant workerGrant
 }
 
 func (a *Agent) runSubagent(
@@ -263,21 +272,26 @@ func (a *Agent) runSubagent(
 		maxIterations = DefaultAgentMaxIterations
 	}
 
-	llm := a.llmClient
+	llm, run := a.llmClient, opts.run
 	var guard *tool.WorkerGuard
 	if a.worker != nil {
+		if run == nil {
+			run, err = a.worker.begin("", false, func(id string) *workerRun { return a.newWorkerRun(id, def) })
+			if err != nil {
+				return "", err
+			}
+			defer a.worker.end(run)
+		}
 		release, acquireErr := a.worker.acquire(ctx)
 		if acquireErr != nil {
 			return "", acquireErr
 		}
 		defer release()
-		if guard, err = a.newWorkerGuard(def, subToolManager); err != nil {
+		if guard, err = a.newWorkerGuard(run, opts.grant, subToolManager); err != nil {
 			return "", err
 		}
 		llm, subToolManager = a.worker.llm, guard
-		if a.settings.Agent.MaxIterations > maxIterations {
-			maxIterations = a.settings.Agent.MaxIterations
-		}
+		maxIterations = workerMaxIterations(a.settings, maxIterations)
 	}
 
 	label := def.Name
@@ -290,13 +304,21 @@ func (a *Agent) runSubagent(
 	}
 	fmt.Fprintf(writer, "  [agent:%s] Starting: %s\n", label, truncate(task, 80))
 
-	// Fresh conversation state — isolated from the parent.
+	// Conversation state isolated from the parent: fresh, or a resumed worker's.
 	subState := state.NewMessageState()
-	if prompt := def.RenderContent("", a.workingDir); prompt != "" {
-		subState.AddMessage(message.NewSystemMessage(prompt))
+	if run != nil {
+		subState = run.state
+	}
+	if len(subState.GetMessages()) == 0 {
+		if prompt := def.RenderContent("", a.workingDir); prompt != "" {
+			subState.AddMessage(message.NewSystemMessage(prompt))
+		}
+		if guard != nil {
+			subState.AddMessage(message.NewSystemMessage(workerInstructions))
+		}
 	}
 	if guard != nil {
-		subState.AddMessage(message.NewSystemMessage(workerInstructions(guard)))
+		task += "\n\n" + workerPermissions(guard, opts.grant)
 	}
 
 	llmWithTools, err := client.NewClientWithToolManager(llm, subToolManager)
@@ -352,23 +374,34 @@ func (a *Agent) runSubagent(
 	result, err := reactClient.Run(ctx, task)
 	if err != nil {
 		fmt.Fprintf(writer, "  [agent:%s] Failed: %v\n", label, err)
+		if run != nil {
+			subState.CloseOpenToolCalls("interrupted: the run ended before this tool returned")
+			return "", fmt.Errorf("%w\n%s", err, a.worker.footer(run, guard))
+		}
 		return "", err
 	}
 	fmt.Fprintf(writer, "  [agent:%s] Done\n", label)
 	if guard != nil {
-		return a.worker.report(a.worker.nextID(), result.Content(), guard), nil
+		return a.worker.report(run, result.Content(), guard), nil
 	}
 	return result.Content(), nil
 }
 
 // newWorkerGuard bounds a worker's tools, refusing a definition that would be
-// left with none.
-func (a *Agent) newWorkerGuard(def *skill.Definition, tools domain.ToolManager) (*tool.WorkerGuard, error) {
-	files := tool.NewFileSystemToolManager(
-		a.fsRepo, agentFileSystemConfig(a.workingDir, a.memoryDir, a.worker.dir), a.workingDir)
-	guard := tool.NewWorkerGuard(tools, files, tool.WorkerPolicy{MCPTools: a.worker.settings.MCPTools})
+// left with none, or that could not use its grant.
+func (a *Agent) newWorkerGuard(
+	run *workerRun, grant workerGrant, tools domain.ToolManager,
+) (*tool.WorkerGuard, error) {
+	guard := tool.NewWorkerGuard(tools, run.files, tool.WorkerPolicy{
+		WorkingDir: a.workingDir, Writes: grant.writes, Changes: run.changes, Denies: a.deniedByRules,
+		MCPTools: slices.Concat(a.worker.settings.MCPTools, grant.mcpTools),
+	})
 	if len(guard.GetTools()) == 0 {
-		return nil, fmt.Errorf("subagent %q: none of its tools are available to a worker, which can only read", def.Name)
+		return nil, fmt.Errorf("subagent %q: none of its tools are available to a worker without a grant", run.def.Name)
+	}
+	if len(grant.writes) > 0 && !guard.CanWrite() {
+		return nil, fmt.Errorf("subagent %q has no tool that changes files, so write_paths is no use to it; "+
+			"use another, such as general-purpose", run.def.Name)
 	}
 	return guard, nil
 }
@@ -378,6 +411,18 @@ func (a *Agent) newWorkerGuard(def *skill.Definition, tools domain.ToolManager) 
 // ones — which is what lets Task absorb the deleted spawn_agent tool.
 func (a *Agent) DispatchTask(ctx context.Context, req tool.TaskRequest) (string, error) {
 	name, task := req.SubagentType, req.Prompt
+	beyondReading := len(req.WritePaths) > 0 || len(req.MCPTools) > 0 || req.Resume != ""
+	if beyondReading {
+		switch {
+		case a.worker == nil:
+			return "", errors.New("write_paths, mcp_tools and resume need subagent.profile to be set")
+		case req.Background:
+			return "", errors.New("write_paths, mcp_tools and resume need a run you wait for; drop run_in_background")
+		}
+	}
+	if req.Resume != "" {
+		return a.runWithinTurn(ctx, nil, req)
+	}
 	def, ambiguous := a.ResolveSubagent(name)
 	if ambiguous {
 		return "", fmt.Errorf("agent name %q is ambiguous — scope it as <plugin>:<name>", name)
@@ -392,23 +437,35 @@ func (a *Agent) DispatchTask(ctx context.Context, req tool.TaskRequest) (string,
 	// A whole-agent backend waits for the result inside its turn, so its runs
 	// end with the turn and are never detached.
 	if a.codexBackend != nil {
-		turnCtx, done, err := a.withinTurn(ctx)
-		if err != nil {
-			return "", err
-		}
-		defer done()
-		return a.RunSubagent(turnCtx, def, task, nil, 0)
+		return a.runWithinTurn(ctx, def, req)
 	}
 	// A definition marked `background: true` detaches by default; the caller
 	// can also ask for it per dispatch.
-	if req.Background || def.Background {
+	if req.Background || (def.Background && !beyondReading) {
 		info, err := a.StartBackgroundAgent(def, task)
 		if err != nil {
 			return "", err
 		}
 		return formatBackgroundLaunch(info), nil
 	}
+	if a.worker != nil {
+		return a.dispatchWorker(ctx, def, req)
+	}
 	return a.RunSubagent(ctx, def, task, nil, 0)
+}
+
+// runWithinTurn hands a Task call to a worker, ending it with the backend's
+// turn when there is one. def is nil for a resumed run, which has its own.
+func (a *Agent) runWithinTurn(ctx context.Context, def *skill.Definition, req tool.TaskRequest) (string, error) {
+	if a.codexBackend == nil {
+		return a.dispatchWorker(ctx, def, req)
+	}
+	turnCtx, done, err := a.withinTurn(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer done()
+	return a.dispatchWorker(turnCtx, def, req)
 }
 
 // formatBackgroundLaunch is what the model sees the instant a detached agent
@@ -768,7 +825,9 @@ func agentFileSystemConfig(workingDir, memoryDir, toolResultsDir string) reposit
 // and combines them into the composite/deferred views. memoryDir and
 // toolResultsDir (when non-empty) and ~/.klein/skills are added to the
 // filesystem allowlist.
-func buildAgentTools(opts AgentOptions, skills skill.DefinitionMap, memoryDir, toolResultsDir string) agentTools {
+func buildAgentTools(
+	opts AgentOptions, skills skill.DefinitionMap, memoryDir, toolResultsDir string, extra ...domain.ToolManager,
+) agentTools {
 	workingDir := opts.WorkingDir
 
 	// The task list is the session's own. It starts in memory; once the
@@ -815,6 +874,7 @@ func buildAgentTools(opts AgentOptions, skills skill.DefinitionMap, memoryDir, t
 	for _, mcpManager := range opts.MCPToolManagers {
 		managers = append(managers, mcpManager)
 	}
+	managers = append(managers, extra...)
 	allToolManagers := tool.NewCompositeToolManager(managers...)
 
 	deferred := tool.NewDeferredToolManager(allToolManagers)
@@ -932,7 +992,7 @@ func NewAgentWithOptions(ctx context.Context, opts AgentOptions) (*Agent, func()
 
 	// Build every tool manager (universal + specialized + MCP) and the
 	// composite/deferred views the ReAct loop binds per skill.
-	tools := buildAgentTools(opts, skills, memoryDir, readableResults)
+	tools := buildAgentTools(opts, skills, memoryDir, readableResults, subWorker.reviewTools()...)
 
 	// Create or restore shared message state with session persistence
 	sharedState, sessionFilePath := newSharedSessionState(
@@ -966,6 +1026,8 @@ func NewAgentWithOptions(ctx context.Context, opts AgentOptions) (*Agent, func()
 		toolResultsDir:     toolResultsDir,
 		skipContext:        opts.SkipContext,
 		worker:             subWorker,
+		interactive:        isInteractiveMode,
+		confirm:            confirmOnTerminal,
 	}
 
 	stopBackend, err := a.wireToolsAndBackend(ctx, tools, opts.AgentBackend)
@@ -1023,6 +1085,8 @@ func (a *Agent) Invoke(ctx context.Context, userInput string, skillName string, 
 	if !exists {
 		return nil, fmt.Errorf("skill '%s' not found", skillName)
 	}
+
+	defer a.noticeUnreviewed()
 
 	// Deliver any background agent that finished since the last turn. Draining
 	// here rather than in each front end means the REPL, the Connect server and

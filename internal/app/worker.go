@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
+	"sync"
 
 	"github.com/fpt/klein-cli/internal/config"
 	"github.com/fpt/klein-cli/internal/tool"
@@ -25,7 +25,9 @@ type worker struct {
 	// conversation, and reports in the director's.
 	dir      string
 	settings config.SubagentSettings
-	seq      atomic.Int64
+	runs     []*workerRun // oldest first; guarded by mu
+	seq      int          // guarded by mu
+	mu       sync.Mutex
 }
 
 // newWorker builds the worker settings ask for, or returns nil when subagents
@@ -61,7 +63,11 @@ func newWorker(settings *config.Settings, llm domain.LLM, dir string) (*worker, 
 	}, cleanup, nil
 }
 
-func (w *worker) nextID() string { return fmt.Sprintf("worker-%d", w.seq.Add(1)) }
+// nextID names a new run. The caller holds mu.
+func (w *worker) nextID() string {
+	w.seq++
+	return fmt.Sprintf("worker-%d", w.seq)
+}
 
 // acquire waits for a free slot and returns its release.
 func (w *worker) acquire(ctx context.Context) (func(), error) {
@@ -78,23 +84,33 @@ const maxWithheldListed = 40
 
 // workerInstructions follows a definition's own prompt, which was written for a
 // subagent with the session's tools and may promise more than a worker has.
-func workerInstructions(guard *tool.WorkerGuard) string {
+const workerInstructions = "# Working for a director\n\n" +
+	"Another agent gives you tasks and reads only your final message. This section " +
+	"overrides anything above that conflicts with it.\n\n" +
+	"- You can read, search and fetch. You cannot run commands. Each task ends with the files " +
+	"you may change, if any. If it needs another change, describe that change exactly (file, " +
+	"line, new text) instead of attempting it.\n" +
+	"- Keep the final message short: the answer first, then the evidence as `file:line`. Do " +
+	"not paste file contents beyond the lines that matter.\n" +
+	"- Say what you did not check. Do not present a guess as a finding."
+
+// workerPermissions ends each task. It is part of the task rather than the
+// instructions because a resumed run may be permitted something else.
+func workerPermissions(guard *tool.WorkerGuard, grant workerGrant) string {
 	var b strings.Builder
-	b.WriteString("# Working for a director\n\n" +
-		"Another agent gave you this task and reads only your final message. This section " +
-		"overrides anything above that conflicts with it.\n\n" +
-		"- You can read, search and fetch. You cannot change files or run commands. If the task " +
-		"needs a change, describe it exactly (file, line, new text) instead of attempting it.\n" +
-		"- Keep the final message short: the answer first, then the evidence as `file:line`. Do " +
-		"not paste file contents beyond the lines that matter.\n" +
-		"- Say what you did not check. Do not present a guess as a finding.\n")
+	b.WriteString("[Permissions for this task, replacing any earlier ones]\n")
+	if len(grant.writePaths) > 0 {
+		fmt.Fprintf(&b, "Files you may change: %s", strings.Join(grant.writePaths, ", "))
+	} else {
+		b.WriteString("Files you may change: none")
+	}
 	if withheld := guard.WithheldMCPTools(); len(withheld) > 0 {
 		more := ""
 		if n := len(withheld) - maxWithheldListed; n > 0 {
 			withheld, more = withheld[:maxWithheldListed], fmt.Sprintf(" and %d more", n)
 		}
-		fmt.Fprintf(&b, "- These tools exist but need the director's permission. If you need one, name it "+
-			"in your report: %s%s\n", strings.Join(withheld, ", "), more)
+		fmt.Fprintf(&b, "\nTools that exist but are not permitted; if you need one, name it in your report: %s%s",
+			strings.Join(withheld, ", "), more)
 	}
 	return b.String()
 }
@@ -102,22 +118,34 @@ func workerInstructions(guard *tool.WorkerGuard) string {
 // report is what the director receives: the worker's text, bounded, and klein's
 // own account of the run. The account is klein's because the worker's version
 // of what it did is a claim, not a record.
-func (w *worker) report(id, text string, guard *tool.WorkerGuard) string {
+func (w *worker) report(run *workerRun, text string, guard *tool.WorkerGuard) string {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		text = "(the worker returned no text)"
 	}
 	if limit, runes := w.settings.ReportLimit(), []rune(text); len(runes) > limit {
 		cut := fmt.Sprintf("[Report cut at %d of %d characters", limit, len(runes))
-		path := filepath.Join(w.dir, id+"-report.md")
+		path := filepath.Join(w.dir, run.id+"-report.md")
 		if err := w.save(path, text); err == nil {
 			cut += "; full text: " + path
 		}
 		text = string(runes[:limit]) + "\n" + cut + "]"
 	}
+	return text + "\n\n---\n" + w.footer(run, guard)
+}
 
+func (w *worker) footer(run *workerRun, guard *tool.WorkerGuard) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s\n\n---\n[klein] %s ran on %s. No files changed.", text, id, w.llm.ModelID())
+	fmt.Fprintf(&b, "[klein] %s ran on %s. ", run.id, w.llm.ModelID())
+	if changes := run.changes.Changes(); len(changes) > 0 {
+		fmt.Fprintf(&b, "Unreviewed changes: %s. Read them with TaskDiff, then close them with TaskResolve, "+
+			"or send corrections with resume.", describeChanges(changes))
+	} else {
+		b.WriteString("No files changed.")
+	}
+	if used := guard.UntrackedMCPCalls(); len(used) > 0 {
+		fmt.Fprintf(&b, "\nAlso called, with effects klein cannot show or undo: %s", strings.Join(used, "; "))
+	}
 	if denied := guard.Denied(); len(denied) > 0 {
 		fmt.Fprintf(&b, "\nDenied: %s", strings.Join(denied, "; "))
 	}
@@ -165,6 +193,16 @@ func (a *Agent) withinTurn(ctx context.Context) (context.Context, func(), error)
 	return ctx, func() { stop(); cancel() }, nil
 }
 
+// reviewTools are what a director closes a run's changes with; there are none
+// without a worker.
+func (w *worker) reviewTools() []domain.ToolManager {
+	if w == nil {
+		return nil
+	}
+	callbacks := tool.WorkerReviewCallbacks{Diff: w.diff, Resolve: w.resolve}
+	return []domain.ToolManager{tool.NewWorkerReviewToolManager(callbacks)}
+}
+
 // directorTools are the tools the agent itself contributes to a whole-agent
 // backend. Without a worker there are none: the session's LLM is then a stub
 // that cannot run a subagent.
@@ -176,5 +214,5 @@ func (a *Agent) directorTools() []domain.ToolManager {
 	tasks.SetCallback(a.DispatchTask)
 	tasks.SetCatalogProvider(a.AgentCatalog)
 	tasks.SetWorker(a.worker.llm.ModelID())
-	return []domain.ToolManager{tasks}
+	return append([]domain.ToolManager{tasks}, a.worker.reviewTools()...)
 }

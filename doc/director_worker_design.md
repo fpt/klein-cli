@@ -1,6 +1,7 @@
 # Director / worker design
 
-Status: phase 1 (read-only worker) is implemented. Phases 2 and 3 are not.
+Status: phases 1 (read-only worker) and 2 (grants and review) are implemented.
+Phase 3 is not.
 
 ## Summary
 
@@ -90,12 +91,13 @@ defer_mcp_tools   = true
 | Tool | Arguments | Returns |
 |---|---|---|
 | `Task` | `subagent_type`, `prompt`, `write_paths?`, `mcp_tools?`, `resume?` | Report, run id, files changed, requests denied |
-| `TaskDiff` | `run_id`, `path?` | Unified diff, paged |
+| `TaskDiff` | `run_id`, `path?`, `offset?` | Unified diff, paged |
 | `TaskResolve` | `run_id`, `decision` (`accept` / `revert`), `paths?` | What was kept or restored |
 
 `resume` continues an earlier run with its history intact. It is how the director
 answers a permission request or sends work back, without the worker re-reading
-everything. klein keeps the last 8 runs.
+everything. klein keeps the last 8 runs, and any with unreviewed changes. Grants do
+not carry over to a resumed run.
 
 `run_in_background` is not offered to an app-server director at first: a detached
 run outlives the turn that would review it.
@@ -161,6 +163,9 @@ the thread we are trying to keep clean.
 | `read-only`, interactive | klein asks you once per task |
 | `read-only`, headless | Refused |
 
+When klein's own loop is the director, it asks for a grant as it would for the
+director's own `Write`, unless a permission rule already allows it.
+
 Deny rules in `permissions.json` still win over any grant.
 
 ## Review
@@ -182,6 +187,9 @@ klein enforces two things:
 
 `revert` skips any file that changed after the worker's last write, and says so.
 If a turn ends with an open change set, klein lists the files to the user.
+
+MCP calls are outside the change set: klein cannot see what a server wrote. The
+report names every call that did not declare itself read-only.
 
 klein can make the director look at the diff. It cannot make the director judge
 it well.
@@ -252,9 +260,9 @@ installed codex is 0.179.0 and may differ from that checkout.
 
 Tried with codex 0.179.0 as the director and a local Qwen4 35B as the worker:
 delegation, streaming tool calls over `/v1/responses`, and the report coming back.
-The director then checked the cited line itself.
+The director then checked the cited line itself. A delegated call that took 10m50s
+came back intact. In a four-file rename with one file left out of the grant, the
+worker was denied once, did not retry, and reported the missing edit. The director
+resumed it with that path, read the diff, accepted, and ran the build.
 
-Still to try:
-
-- How the LLM server fails when the context overflows.
-- Whether the worker model follows a denial instead of retrying the same call.
+Still to try: how the LLM server fails when the context overflows.

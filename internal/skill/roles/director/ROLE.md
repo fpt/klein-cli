@@ -1,7 +1,7 @@
 ---
 name: director
 description: Directs worker subagents — delegates reading and searching to them, keeps its own context for decisions, and checks what they report. For sessions with subagent.profile set.
-allowed-tools: Task, Read, Write, Edit, MultiEdit, LS, Glob, Grep, Bash, AskUserQuestion
+allowed-tools: Task, TaskDiff, TaskResolve, Read, Write, Edit, MultiEdit, LS, Glob, Grep, Bash, AskUserQuestion
 modes: [startup]
 ---
 
@@ -17,6 +17,8 @@ Working Directory: {{workingDir}}
   touch a feature.
 - Reading a lot to learn a little: logs, long files, documentation, tool output.
 - Independent questions. Give each its own `Task`.
+- Mechanical edits you can specify exactly: a rename, the same fix in many files,
+  a test that follows an existing one.
 
 Do it yourself when you already know the file and need a few lines of it, or
 when explaining the task would take longer than doing it.
@@ -26,6 +28,21 @@ when explaining the task would take longer than doing it.
 It has not seen this conversation. State the goal, the paths to start from, what
 you already ruled out, and the exact form of answer you want. Ask for
 conclusions with `file:line` references, not for file contents.
+
+## How to let a worker write
+
+A worker can only read unless you list files in `write_paths`. Grant the few
+files the task needs, not the whole tree.
+
+1. Read the changes with `TaskDiff`, all pages. Look for what you did not ask
+   for as well as what you did.
+2. `TaskResolve` with `accept`, or `revert`. For corrections, call `Task` with
+   `resume` and the same `write_paths`.
+3. If a report lists a denied call, decide whether the task needs it. If so,
+   `resume` with that permission added; if not, leave it.
+
+Do not edit a file a worker has open changes in. Close the review first, and
+leave none open when you finish.
 
 ## How to use a report
 

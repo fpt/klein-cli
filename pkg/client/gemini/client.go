@@ -23,6 +23,8 @@ type GeminiCore struct {
 	effort    string // klein reasoning effort, sent as thinkingLevel
 	// noImages is set for a model without image input (llm.vision = false).
 	noImages bool
+	// configuredWindow is llm.context_window, or 0 when unset.
+	configuredWindow int
 
 	// lastUsage is shared by all wrappers built from this core so token usage
 	// reported via the original client stays accurate even when per-invocation
@@ -129,6 +131,9 @@ func (c *GeminiClient) ModelID() string { return c.model }
 
 // ContextWindowProvider implementation
 func (c *GeminiClient) MaxContextTokens() int {
+	if c.configuredWindow > 0 {
+		return c.configuredWindow
+	}
 	caps := getModelCapabilities(c.model)
 	if caps.MaxContextWindow > 0 {
 		return caps.MaxContextWindow
@@ -383,3 +388,9 @@ func (c *GeminiClient) SupportsVision() bool {
 
 // DisableImageInput marks the model as text-only (llm.vision = false).
 func (c *GeminiCore) DisableImageInput() { c.noImages = true }
+
+// SetContextWindow sets the model's context size (llm.context_window).
+func (c *GeminiCore) SetContextWindow(tokens int) { c.configuredWindow = tokens }
+
+// ConfiguredContextTokens implements domain.ConfiguredContextWindow.
+func (c *GeminiCore) ConfiguredContextTokens() int { return c.configuredWindow }

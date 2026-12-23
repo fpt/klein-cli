@@ -38,7 +38,7 @@ func TestLoadBuiltinRoles_AreTheEntryPoints(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadBuiltinRoles: %v", err)
 	}
-	for _, want := range []string{"code", roleClaw, roleCAD, roleGame, "review"} {
+	for _, want := range []string{"code", roleClaw, roleCAD, "director", roleGame, "review"} {
 		r, ok := roles[want]
 		if !ok {
 			t.Errorf("built-in role %q missing", want)
@@ -191,7 +191,7 @@ func TestNamesPermitting_SortedStartupOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := NamesPermitting(defs, ModeStartup)
-	want := []string{roleCAD, roleClaw, "code", roleGame, "review"}
+	want := []string{roleCAD, roleClaw, "code", "director", roleGame, "review"}
 	if !slices.Equal(got, want) {
 		t.Errorf("NamesPermitting(startup) = %v, want %v", got, want)
 	}

@@ -260,11 +260,20 @@ func (a *Agent) AgentCatalog() []tool.AgentCatalogEntry {
 		entries = append(entries, tool.AgentCatalogEntry{
 			Name:        name,
 			Description: ag.Description,
-			Tools:       ag.Tools,
+			Tools:       a.catalogTools(ag),
 		})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
 	return entries
+}
+
+// catalogTools is a definition's tool access as the Task listing shows it. A
+// worker reads and nothing else, whatever its definition says.
+func (a *Agent) catalogTools(def *pluginpkg.Agent) []string {
+	if a.worker != nil {
+		return []string{"read-only"}
+	}
+	return def.Tools
 }
 
 // ListPluginCommands returns the names of every command available, scoped

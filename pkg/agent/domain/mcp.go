@@ -226,6 +226,16 @@ func (a *MCPToolAdapter) RequiresApproval() bool {
 	return ann.DestructiveHint != nil && *ann.DestructiveHint
 }
 
+// ServerName returns the name of the MCP server the tool belongs to.
+func (a *MCPToolAdapter) ServerName() string { return a.serverName }
+
+// IsReadOnly reports whether the tool declares itself read-only. An unannotated
+// tool does not, and is not assumed to be.
+func (a *MCPToolAdapter) IsReadOnly() bool {
+	hint := a.mcpTool.Annotations.ReadOnlyHint
+	return hint != nil && *hint
+}
+
 // NewMCPToolAdapter creates a new adapter for an MCP tool
 func NewMCPToolAdapter(mcpTool mcpapi.Tool, serverName string, client MCPClient) *MCPToolAdapter {
 	return &MCPToolAdapter{

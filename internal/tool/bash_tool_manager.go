@@ -18,6 +18,7 @@ type BashToolManager struct {
 	workingDir          string
 	maxDuration         time.Duration
 	whitelistedCommands []string // Commands that don't require approval
+	run                 func(ctx context.Context, command string) ([]byte, error)
 }
 
 // BashConfig holds configuration for the bash tool manager
@@ -25,6 +26,9 @@ type BashConfig struct {
 	WorkingDir          string        `json:"working_dir"`          // Working directory for commands
 	MaxDuration         time.Duration `json:"max_duration"`         // Maximum execution time (default: 2 minutes)
 	WhitelistedCommands []string      `json:"whitelisted_commands"` // Commands that don't require approval
+	// Run executes a command and returns its combined output (default: bash in
+	// WorkingDir). A sandbox goes here.
+	Run func(ctx context.Context, command string) ([]byte, error) `json:"-"`
 }
 
 // NewBashToolManager creates a new bash tool manager
@@ -38,6 +42,10 @@ func NewBashToolManager(config BashConfig) *BashToolManager {
 		workingDir:          config.WorkingDir,
 		maxDuration:         config.MaxDuration,
 		whitelistedCommands: config.WhitelistedCommands,
+		run:                 config.Run,
+	}
+	if manager.run == nil {
+		manager.run = manager.runBash
 	}
 
 	// Register bash tools
@@ -238,16 +246,7 @@ func (m *BashToolManager) executeCommand(ctx context.Context, command, descripti
 		logger.InfoWithIntention(pkgLogger.IntentionTool, "Executing command", "command", command)
 	}
 
-	// Prepare command
-	cmd := exec.CommandContext(ctx, "bash", "-c", command)
-
-	// Set working directory if specified
-	if m.workingDir != "" {
-		cmd.Dir = m.workingDir
-	}
-
-	// Capture both stdout and stderr
-	output, err := cmd.CombinedOutput()
+	output, err := m.run(ctx, command)
 	outputStr := string(output)
 
 	// Handle different exit scenarios
@@ -283,6 +282,15 @@ func (m *BashToolManager) executeCommand(ctx context.Context, command, descripti
 	}
 
 	return outputStr, nil
+}
+
+// runBash runs command with klein's own privileges.
+func (m *BashToolManager) runBash(ctx context.Context, command string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "bash", "-c", command)
+	if m.workingDir != "" {
+		cmd.Dir = m.workingDir
+	}
+	return cmd.CombinedOutput() //nolint:wrapcheck // the caller inspects *exec.ExitError
 }
 
 // handleRunGrep handles grep pattern searching

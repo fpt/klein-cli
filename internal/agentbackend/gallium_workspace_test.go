@@ -181,7 +181,7 @@ func dialGalliumWithKleinsTools(t *testing.T, script, workDir string) (*agentser
 	settings := dialedSettings(t)
 	// Unset, on purpose: a dialed server is exactly the case where klein's tools
 	// are supposed to be on without anyone having said so.
-	if !wantsWorkspaceTools(settings) {
+	if !settings.OffersWorkspaceTools() {
 		t.Fatal("a dialed backend no longer offers klein's workspace tools by default")
 	}
 	host := &recordedHost{inner: newToolHost(newWorkspaceTools(settings, workDir))}

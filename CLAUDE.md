@@ -180,6 +180,8 @@ This is a Go-based skill-driven coding agent that uses SKILL.md-configured skill
 - `internal/skill/` - Skill definitions and loading:
   - `skills/*/SKILL.md` - Built-in skill definitions (YAML frontmatter + markdown)
   - Skill loading, parsing, and tool filtering logic
+- `internal/sandbox/` - Runs a worker subagent's `Bash` under Seatbelt (macOS) or bubblewrap
+  (Linux): no network, writes only to a scratch directory. See `doc/director_worker_design.md`
 - `internal/review/` - AI code review support (the `klein review` subcommand):
   - `diff.go` - Unified diff parser + commentable new-side line ranges (validation)
   - `enrich.go` - Annotated diff rendering with ±N context lines read from the checkout
@@ -864,6 +866,7 @@ Instructions:
 - `code` - Comprehensive coding assistant for all development tasks (default)
 - `cad` - Fusion / KiCad / Blender CAD and EDA work; finds app MCP tools via ToolSearch
 - `claw` - Personal AI assistant for messaging platforms with memory (used by the gateway)
+- `director` - Delegates reading to worker subagents on a second LLM (`[subagent] profile`)
 - `game` - Plays Call of Dragons through nautilus-mcp's `nautilus_run` commands; hard `tools:` cap (no shell, no file edits)
 - `review` - AI code review (used by `klein review`)
 

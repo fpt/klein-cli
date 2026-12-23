@@ -34,5 +34,9 @@ type AgentBackend interface {
 	// EnsureBackendProcess starts (or reuses) the backend process for workingDir
 	// and returns the turn runner plus a cleanup func. Both are non-nil on
 	// success; the caller must invoke cleanup when the agent is done.
-	EnsureBackendProcess(ctx context.Context, workingDir string) (BackendRunner, func(), error)
+	//
+	// tools are the agent's own contribution to what the backend may call. They
+	// come from the agent because they act on it, which is why a backend shared
+	// between agents cannot offer them.
+	EnsureBackendProcess(ctx context.Context, workingDir string, tools ...ToolManager) (BackendRunner, func(), error)
 }

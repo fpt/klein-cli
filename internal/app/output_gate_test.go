@@ -17,7 +17,7 @@ func TestInvokeLeavesTheOutputGateOpen(t *testing.T) {
 	gate := console.NewGate(&screen)
 	a := newTestAgent(t)
 	a.out = gate
-	if _, ok := gate.Hold(); !ok {
+	if _, _, ok := gate.Hold(t.Context()); !ok {
 		t.Fatal("could not hold the gate")
 	}
 	fmt.Fprint(gate, "held")
@@ -36,7 +36,7 @@ func TestApproveGrantHoldsOutputWhileAsking(t *testing.T) {
 	var screen bytes.Buffer
 	gate := console.NewGate(&screen)
 	a := &Agent{interactive: true, sessionRules: &permission.RuleSet{}, permRules: &permission.RuleSet{}, out: gate}
-	a.confirm = func(string) bool {
+	a.confirm = func(context.Context, string) bool {
 		fmt.Fprint(gate, "another worker")
 		if screen.Len() != 0 {
 			t.Errorf("wrote %q over the question", screen.String())

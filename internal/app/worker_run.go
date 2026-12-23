@@ -299,13 +299,14 @@ func (a *Agent) approveGrant(ctx context.Context, id string, grant workerGrant) 
 			return fmt.Errorf("asking about %s: %w", id, err)
 		}
 		if gate := a.outputGate(); gate != nil {
-			release, ok := gate.Hold()
+			asking, release, ok := gate.Hold(ctx)
 			if !ok {
 				return fmt.Errorf("asking about %s: the turn ended", id)
 			}
 			defer release()
+			ctx = asking
 		}
-		if !a.confirm(fmt.Sprintf("Allow %s to %s?", id, grant)) {
+		if !a.confirm(ctx, fmt.Sprintf("Allow %s to %s?", id, grant)) {
 			return errGrantDeclined
 		}
 		return nil
@@ -353,14 +354,13 @@ func (a *Agent) deniedByRules(name string, args ...string) bool {
 }
 
 // confirmOnTerminal asks a yes/no question. Anything but an explicit yes is no.
-func confirmOnTerminal(question string) bool {
+func confirmOnTerminal(ctx context.Context, question string) bool {
 	stat, err := os.Stdin.Stat()
 	if err != nil || stat.Mode()&os.ModeCharDevice == 0 {
 		return false
 	}
 	fmt.Fprintf(os.Stdout, "\n%s\n", question)
-	prompt := promptui.Select{Label: "Proceed?", Items: []string{"No", "Yes"}}
-	_, answer, err := prompt.Run()
+	_, answer, err := runApproval(ctx, promptui.Select{Label: "Proceed?", Items: []string{"No", "Yes"}})
 	return err == nil && answer == "Yes"
 }
 

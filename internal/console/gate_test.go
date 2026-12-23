@@ -2,6 +2,7 @@ package console
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -13,7 +14,7 @@ func TestGateKeepsOutputInOrderWhileHeld(t *testing.T) {
 	var out bytes.Buffer
 	g := NewGate(&out)
 	fmt.Fprint(g, "a")
-	release, ok := g.Hold()
+	_, release, ok := g.Hold(t.Context())
 	if !ok {
 		t.Fatal("hold on an open gate was refused")
 	}
@@ -34,10 +35,10 @@ func TestGateKeepsOutputInOrderWhileHeld(t *testing.T) {
 func TestGateHoldsAreExclusive(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewGate(&bytes.Buffer{})
-		first, _ := g.Hold()
+		_, first, _ := g.Hold(t.Context())
 		second := false
 		go func() {
-			release, ok := g.Hold()
+			_, release, ok := g.Hold(t.Context())
 			second = ok
 			release()
 		}()
@@ -57,11 +58,11 @@ func TestGateEndTurnOpensAndDismisses(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var out bytes.Buffer
 		g := NewGate(&out)
-		stale, _ := g.Hold()
+		asking, stale, _ := g.Hold(t.Context())
 		fmt.Fprint(g, "kept")
 		dismissed := false
 		go func() {
-			_, ok := g.Hold()
+			_, _, ok := g.Hold(t.Context())
 			dismissed = !ok
 		}()
 		synctest.Wait()
@@ -71,12 +72,15 @@ func TestGateEndTurnOpensAndDismisses(t *testing.T) {
 		if got := out.String(); got != "kept" {
 			t.Errorf("after EndTurn, wrote %q, want %q", got, "kept")
 		}
+		if asking.Err() == nil {
+			t.Error("the prompt on screen outlived its turn")
+		}
 		if !dismissed {
 			t.Error("a waiting hold outlived its turn")
 		}
 
 		// The old prompt returning late must not open the next turn's hold.
-		next, _ := g.Hold()
+		_, next, _ := g.Hold(t.Context())
 		if stale() {
 			t.Error("a hold from an ended turn reported itself in force")
 		}
@@ -100,7 +104,7 @@ func TestGateLosesNothingUnderConcurrency(t *testing.T) {
 		})
 		wg.Go(func() {
 			for range 50 {
-				if release, ok := g.Hold(); ok {
+				if _, release, ok := g.Hold(t.Context()); ok {
 					release()
 				}
 			}
@@ -110,4 +114,27 @@ func TestGateLosesNothingUnderConcurrency(t *testing.T) {
 	if got := strings.Count(out.String(), "x"); got != 1600 {
 		t.Errorf("wrote %d of 1600", got)
 	}
+}
+
+// Withdrawing one request must not disturb the prompt that is up for another.
+func TestGateDropsAWithdrawnHoldFromTheQueue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := NewGate(&bytes.Buffer{})
+		asking, release, _ := g.Hold(t.Context())
+		ctx, withdraw := context.WithCancel(t.Context())
+		refused := false
+		go func() {
+			_, _, ok := g.Hold(ctx)
+			refused = !ok
+		}()
+		synctest.Wait()
+		withdraw()
+		synctest.Wait()
+		if !refused {
+			t.Error("a withdrawn request is still waiting")
+		}
+		if asking.Err() != nil || !release() {
+			t.Error("the prompt on screen was dismissed too")
+		}
+	})
 }

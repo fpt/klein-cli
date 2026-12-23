@@ -196,7 +196,7 @@ func TestWorkerRun_ReadOnlyDirectorMustAsk(t *testing.T) {
 			setup := func(a *Agent) {
 				a.settings.Codex.SandboxMode = sandboxReadOnly
 				a.interactive = tc.interactive
-				a.confirm = func(q string) bool { asked = append(asked, q); return tc.answer }
+				a.confirm = func(_ context.Context, q string) bool { asked = append(asked, q); return tc.answer }
 			}
 			runDirector(t, srv, dir, setup, func(call callFunc) {
 				res := call("Task", task("x", message.ToolArgumentValues{"write_paths": []any{"a.txt"}}))
@@ -241,7 +241,7 @@ func TestApproveGrant_NativeDirector(t *testing.T) {
 		asked := false
 		a := &Agent{
 			interactive: true, sessionRules: &permission.RuleSet{}, permRules: tc.rules, out: io.Discard,
-			confirm: func(string) bool { asked = true; return false },
+			confirm: func(context.Context, string) bool { asked = true; return false },
 		}
 		err := a.approveGrant(context.Background(), "worker-1", tc.grant)
 		if asked != tc.asks || (err != nil) != tc.asks {
@@ -262,7 +262,7 @@ func TestApproveGrant_WorkspaceToolsDirector(t *testing.T) {
 		a := &Agent{
 			interactive: true, sessionRules: &permission.RuleSet{}, permRules: &permission.RuleSet{}, out: io.Discard,
 			settings: settings, codexBackend: &scriptedDirector{},
-			confirm: func(string) bool { asked = true; return true },
+			confirm: func(context.Context, string) bool { asked = true; return true },
 		}
 		if err := a.approveGrant(context.Background(), "worker-1", workerGrant{bash: true}); err != nil {
 			t.Fatal(err)

@@ -4,6 +4,7 @@ package console
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"sync"
 )
@@ -19,8 +20,10 @@ type Gate struct {
 	mu   sync.Mutex
 	free *sync.Cond // signaled when held or turn changes
 	held bool
-	turn int // bumped by EndTurn; a hold belongs to the turn it began in
-	kept bytes.Buffer
+	// dismiss ends the prompt the gate is held for.
+	dismiss context.CancelFunc
+	turn    int // bumped by EndTurn; a hold belongs to the turn it began in
+	kept    bytes.Buffer
 }
 
 // NewGate returns an open gate in front of w.
@@ -41,49 +44,60 @@ func (g *Gate) Write(p []byte) (int, error) {
 }
 
 // Hold keeps output back until release is called. Holds are exclusive: a second
-// caller waits, so two prompts never share the screen. ok is false when the turn
-// ended while waiting, and then there is no longer anything to ask about.
+// caller waits, so two prompts never share the screen. ok is false when there is
+// no longer anything to ask about, because ctx or the turn ended while waiting.
 //
-// release reports whether the hold was still in force. False means EndTurn got
-// there first and whatever the user has typed since was not an answer.
-func (g *Gate) Hold() (release func() bool, ok bool) {
+// asking ends with ctx or the turn, and then the prompt must be taken down.
+// release reports whether it was still wanted. False means that whatever the
+// user has typed since was not an answer.
+func (g *Gate) Hold(ctx context.Context) (asking context.Context, release func() bool, ok bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	turn := g.turn
-	for g.held && g.turn == turn {
+	defer context.AfterFunc(ctx, func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.free.Broadcast()
+	})()
+	for g.held && g.turn == turn && ctx.Err() == nil {
 		g.free.Wait()
 	}
-	if g.turn != turn {
-		return nil, false
+	if g.turn != turn || ctx.Err() != nil {
+		return nil, nil, false
 	}
-	g.held = true
+	asking, cancel := context.WithCancel(ctx)
+	g.held, g.dismiss = true, cancel
 	var once sync.Once
-	return func() bool {
-		inForce := false
+	return asking, func() bool {
+		wanted := false
 		once.Do(func() {
 			g.mu.Lock()
 			defer g.mu.Unlock()
-			if inForce = g.turn == turn; inForce {
+			wanted = asking.Err() == nil
+			cancel()
+			if g.turn == turn {
 				g.open()
 			}
 		})
-		return inForce
+		return wanted
 	}, true
 }
 
-// EndTurn opens the gate whoever holds it, and dismisses those waiting to. A
-// prompt blocked on the terminal cannot be interrupted, so without this a turn
-// cancelled at the prompt would leave the session's output held for good.
+// EndTurn opens the gate and dismisses every prompt, shown or waiting. The turn
+// that asked is over, so no answer can matter any more.
 func (g *Gate) EndTurn() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.turn++
+	if g.dismiss != nil {
+		g.dismiss()
+	}
 	g.open()
 }
 
 // open writes out what was kept. The caller holds mu.
 func (g *Gate) open() {
-	g.held = false
+	g.held, g.dismiss = false, nil
 	if g.kept.Len() > 0 {
 		_, _ = g.w.Write(g.kept.Bytes())
 		g.kept = bytes.Buffer{} // not Reset: a long hold's buffer need not live on

@@ -1407,7 +1407,7 @@ func (a *Agent) handleApprovalWorkflow(ctx context.Context, reactClient domain.R
 	// 4. Interactive dialog.
 	fmt.Fprintf(writer, "\n%s\n\n", describePendingToolCall(toolName, arg))
 
-	items := []string{"Yes", "Always (save to project)", "No"}
+	items := []string{choiceYes, choiceAlways, choiceNo}
 
 	prompt := promptui.Select{
 		Label: "Proceed with this action?",
@@ -1421,17 +1421,40 @@ func (a *Agent) handleApprovalWorkflow(ctx context.Context, reactClient domain.R
 		Size: len(items),
 	}
 
-	_, result, err := prompt.Run()
-	if err != nil {
-		fmt.Fprintf(writer, "Input error, proceeding...\n\n")
-		return reactClient.Resume(ctx)
+	_, choice, err := prompt.Run()
+	return a.applyApprovalChoice(ctx, reactClient, toolName, arg, choice, err)
+}
+
+// The answers to "Proceed with this action?".
+const (
+	choiceYes    = "Yes"
+	choiceAlways = "Always (save to project)"
+	choiceNo     = "No"
+)
+
+// errCancelledAtPrompt ends a turn whose approval prompt was left unanswered.
+// The menu reads Ctrl+C as a key, so no signal cancels the turn's context.
+var errCancelledAtPrompt = errors.New("cancelled at the approval prompt")
+
+// applyApprovalChoice carries out the user's answer about the pending call. The
+// call runs only on an explicit yes. promptErr is the prompt's: with it there is
+// no answer, because the user pressed Ctrl+C or the input ended, so the turn
+// stops rather than carry on without them.
+func (a *Agent) applyApprovalChoice(
+	ctx context.Context, reactClient domain.ReAct, toolName, arg, choice string, promptErr error,
+) (message.Message, error) {
+	writer := a.OutWriter()
+	if promptErr != nil {
+		fmt.Fprintf(writer, "Cancelled.\n")
+		reactClient.CancelPendingToolCall()
+		return nil, fmt.Errorf("%w: %w", errCancelledAtPrompt, promptErr)
 	}
 
-	switch result {
-	case "Yes":
+	switch choice {
+	case choiceYes:
 		fmt.Fprintf(writer, "Proceeding...\n\n")
 		return reactClient.Resume(ctx)
-	case "Always (save to project)":
+	case choiceAlways:
 		pattern := inferPattern(toolName, arg)
 		rule := permission.PermissionRule{Tool: toolName, Pattern: pattern, Behavior: permission.RuleAllow}
 		if saveErr := permission.AppendToProjectFile(a.workingDir, rule); saveErr != nil {
@@ -1443,12 +1466,9 @@ func (a *Agent) handleApprovalWorkflow(ctx context.Context, reactClient domain.R
 		a.permRules.Rules = append([]permission.PermissionRule{rule}, a.permRules.Rules...)
 		fmt.Fprintf(writer, "Proceeding...\n\n")
 		return reactClient.Resume(ctx)
-	case "No":
+	default: // choiceNo
 		fmt.Fprintf(writer, "Cancelled.\n")
 		reactClient.CancelPendingToolCall()
-		return reactClient.Resume(ctx)
-	default:
-		fmt.Fprintf(writer, "Proceeding...\n\n")
 		return reactClient.Resume(ctx)
 	}
 }

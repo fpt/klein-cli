@@ -196,8 +196,12 @@ type ApprovalRequest struct {
 // consulted only when the thread runs under an approval policy that asks —
 // otherwise the backend is left to its own devices.
 //
-// ctx is the turn's, so an approver that waits on a human can stop waiting when
-// the turn is abandoned rather than holding it open.
+// Approve may be called concurrently, and may take as long as it needs: waiting
+// holds up neither the turn's other work nor other requests.
+//
+// ctx ends when the backend withdraws the request or the connection closes. A
+// backend need not withdraw one when its turn is interrupted, so an approver
+// that waits on a human has to learn of that from its own side.
 //
 // A nil Approver accepts everything, which is what a headless caller wants: there
 // is nobody to ask, and the alternative is a turn that blocks forever.

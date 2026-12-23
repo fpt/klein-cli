@@ -259,8 +259,10 @@ searches for one.
 - **Cancellation.** The app layer keeps the current turn's context, and a
   delegated run is canceled by either that or the connection's. Without this,
   Ctrl+C would leave a worker editing files.
-- **Parallelism.** `max_parallel` is a semaphore. The JSON-RPC client has 4
-  request workers shared with approval prompts, so the limit is 3.
+- **Parallelism.** `max_parallel` is a semaphore, and tasks beyond it wait
+  their turn. `pkg/agentserver` answers tool calls and approvals off the
+  JSON-RPC client's 4 request workers, so waiting tasks do not hold up an
+  approval prompt. The limit of 3 keeps review manageable; it is not technical.
 - **Context window.** With `context_window` set, the openai client reports it and
   stops claiming server-side compaction. `estimateContextWindow` must ask the
   client instead of matching on its type name.

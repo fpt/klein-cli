@@ -560,6 +560,11 @@ permissions, MCP elicitation, the model's own questions) are declined with a
 warning on the console. Headless still grants every approval, permissions
 included.
 
+Tool calls and approvals are answered through the SDK's deferred responses
+(`deferringHandler`). Its client reads requests with 4 workers, and with those
+occupied by long `Task` calls an approval request would not even be read. At
+most 64 replies can be outstanding; the SDK refuses the rest as busy.
+
 The backend goes on working while it waits for an answer, and so do its
 subagents. So the interactive surfaces send all streamed output, the console log
 included, through a `console.Gate`, and a prompt holds it until it is answered:

@@ -250,7 +250,7 @@ func (r *Runner) connect(ctx context.Context) error {
 		return err
 	}
 
-	handler := &toolHandler{tools: r.cfg.Tools, approver: r.cfg.Approver, logger: r.cfg.Logger}
+	handler := deferringHandler{&toolHandler{tools: r.cfg.Tools, approver: r.cfg.Approver, logger: r.cfg.Logger}}
 	client := rpc.NewClient(transport, rpc.ClientOptions{RequestHandler: handler})
 
 	if _, err := client.Initialize(ctx, protocol.InitializeParams{

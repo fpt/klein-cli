@@ -23,6 +23,9 @@ const (
 	decisionRevert = "revert"
 )
 
+// DirectorToolNames are the tools a session works with its workers through.
+var DirectorToolNames = []string{taskToolName, taskDiffTool, taskResolveTool}
+
 // WorkerReviewCallbacks are implemented by the agent that owns the runs.
 type WorkerReviewCallbacks struct {
 	Diff    func(runID, path string, offset int) (string, error)

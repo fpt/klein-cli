@@ -42,6 +42,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 	"sync"
@@ -56,7 +57,11 @@ import (
 type Config struct {
 	Tools      DynamicTools
 	MCPServers map[string]any
-	Approver   Approver // decides on-request approvals (nil = auto-accept, for headless)
+	// ThreadConfig is further server configuration for the threads this Runner
+	// starts, keyed as in the server's own config file. MCPServers wins over an
+	// mcp_servers key here.
+	ThreadConfig map[string]any
+	Approver     Approver // decides on-request approvals (nil = auto-accept, for headless)
 	// Command and Args spawn the app-server ("codex app-server", "gallium app-server").
 	Command string
 	// Address dials an app-server already listening on "host:port" instead of
@@ -682,8 +687,13 @@ func (r *Runner) threadParams(developerInstructions string) map[string]any {
 	if developerInstructions != "" {
 		params["developerInstructions"] = developerInstructions
 	}
+	threadConfig := make(map[string]any, len(r.cfg.ThreadConfig)+1)
+	maps.Copy(threadConfig, r.cfg.ThreadConfig)
 	if len(r.cfg.MCPServers) > 0 {
-		params["config"] = map[string]any{"mcp_servers": r.cfg.MCPServers}
+		threadConfig["mcp_servers"] = r.cfg.MCPServers
+	}
+	if len(threadConfig) > 0 {
+		params["config"] = threadConfig
 	}
 	return params
 }

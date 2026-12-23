@@ -10,9 +10,11 @@ import (
 
 // Role names these tests reach for repeatedly.
 const (
-	roleCAD  = "cad"
-	roleClaw = "claw"
-	roleGame = "game"
+	roleCAD    = "cad"
+	roleCode   = "code"
+	roleClaw   = "claw"
+	roleGame   = "game"
+	roleReview = "review"
 )
 
 // writeDef writes a definition file (ROLE.md or SKILL.md) for one named
@@ -38,7 +40,7 @@ func TestLoadBuiltinRoles_AreTheEntryPoints(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadBuiltinRoles: %v", err)
 	}
-	for _, want := range []string{"code", roleClaw, roleCAD, "director", roleGame, "review"} {
+	for _, want := range []string{roleCode, roleClaw, roleCAD, roleGame, roleReview} {
 		r, ok := roles[want]
 		if !ok {
 			t.Errorf("built-in role %q missing", want)
@@ -87,13 +89,13 @@ func TestRolesAndSkillsAreDisjoint(t *testing.T) {
 func TestLoadRoles_ProjectOverridesBuiltin(t *testing.T) {
 	t.Parallel()
 	tmp := t.TempDir()
-	writeDef(t, filepath.Join(tmp, ".claude", "roles"), "code", roleFileName, "project override")
+	writeDef(t, filepath.Join(tmp, ".claude", "roles"), roleCode, roleFileName, "project override")
 
 	roles, err := LoadRoles(tmp)
 	if err != nil {
 		t.Fatalf("LoadRoles: %v", err)
 	}
-	code := roles["code"]
+	code := roles[roleCode]
 	if code == nil {
 		t.Fatal("code role missing")
 	}
@@ -158,7 +160,7 @@ func TestBuildSkillCatalog_ExcludesRoles(t *testing.T) {
 	}
 	catalog := BuildSkillCatalog(defs)
 
-	for _, role := range []string{"code", roleClaw, roleCAD, roleGame, "review"} {
+	for _, role := range []string{roleCode, roleClaw, roleCAD, roleGame, roleReview} {
 		if containsEntry(catalog, role) {
 			t.Errorf("catalog should not list the %q role:\n%s", role, catalog)
 		}
@@ -191,7 +193,7 @@ func TestNamesPermitting_SortedStartupOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := NamesPermitting(defs, ModeStartup)
-	want := []string{roleCAD, roleClaw, "code", "director", roleGame, "review"}
+	want := []string{roleCAD, roleClaw, roleCode, roleGame, roleReview}
 	if !slices.Equal(got, want) {
 		t.Errorf("NamesPermitting(startup) = %v, want %v", got, want)
 	}

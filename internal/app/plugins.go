@@ -174,6 +174,9 @@ func (a *Agent) selectToolManager(def *skill.Definition) (domain.ToolManager, bo
 		return skill.NewFilteredToolManager(a.allToolManagers, def.Tools), false
 	case a.deferredTools != nil:
 		a.deferredTools.SetCore(def.Preload) // empty → default core
+		if a.directs(def) {
+			a.deferredTools.AddCore(tool.DirectorToolNames...)
+		}
 		a.activateTaskTools()
 		return a.deferredTools, true
 	default:

@@ -3,6 +3,7 @@ package tool
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"sync"
@@ -69,6 +70,15 @@ func (d *DeferredToolManager) SetCore(names []string) {
 		if n = strings.TrimSpace(n); n != "" {
 			core[message.ToolName(n)] = true
 		}
+	}
+	d.core = core
+}
+
+// AddCore exposes names up front as well, until the next SetCore.
+func (d *DeferredToolManager) AddCore(names ...string) {
+	core := maps.Clone(d.core) // it may be the shared default
+	for _, n := range names {
+		core[message.ToolName(n)] = true
 	}
 	d.core = core
 }

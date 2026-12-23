@@ -67,7 +67,7 @@ func runDirector(t *testing.T, srv *responsesServer, dir string, setup func(*Age
 	if setup != nil {
 		setup(a)
 	}
-	if _, err := a.Invoke(context.Background(), "go", "director"); err != nil {
+	if _, err := a.Invoke(context.Background(), "go", "code"); err != nil {
 		t.Fatal(err)
 	}
 	return a

@@ -111,11 +111,29 @@ run outlives the turn that would review it.
   of what it touched.
 - Nothing else. Worker progress goes to the terminal as `[agent:…]` lines.
 
-### The `director` role
+### Telling the session to direct
 
-A built-in role, `klein -r director`, tells the model to delegate broad reading
-and searching, brief the worker fully, grant the narrowest paths, and check
-claims that matter against the diff or the cited `file:line`.
+When a worker is configured, klein appends `internal/app/director.md` to the
+session's role prompt. It tells the model to delegate broad reading and
+searching, brief the worker fully, grant the narrowest paths, and check claims
+that matter against the diff or the cited `file:line`. klein's own loop also gets
+`Task`, `TaskDiff` and `TaskResolve` up front instead of behind `ToolSearch`.
+
+codex needs one more thing. After klein's instructions it adds a message of its
+own: earlier instructions to delegate no longer apply, and sub-agents need an
+explicit request. That is about codex's sub-agents, but the model applied it to
+`Task` as well and did broad searches itself, however the prompt was worded. klein
+replaces the message for its own threads through codex's
+`features.multi_agent_v2.multi_agent_mode_hint_text`. The replacement allows
+`Task` and keeps the rule for codex's own sub-agents, which run on the session's
+model. `~/.codex/config.toml` is not changed, but a hint set there is overridden
+in these sessions.
+
+This was a `director` role at first. A session has one role, so it could not be
+combined with `code` or `cad`, and forgetting `-r director` left the worker
+unused. It is left out where the session cannot delegate: a role or
+`--allowed-tools` list without `Task`, and a codex process shared between
+sessions (`klein claw`, `--serve`).
 
 This part is persuasion. codex keeps its own shell and can still read files
 itself. Its `shell_tool` feature can be turned off, but then the director cannot
@@ -255,7 +273,7 @@ searches for one.
 
 1. **Read-only worker.** Profiles, `[subagent]`, `context_window`, `Task` for
    app-server directors, the guard with no grants, report cap, cancellation, the
-   `director` role. This alone delivers the clean thread.
+   director prompt. This alone delivers the clean thread.
 2. **Grants and review.** `write_paths`, `mcp_tools`, `resume`, change sets,
    `TaskDiff`, `TaskResolve`.
 3. **Sandboxed `Bash`.** Seatbelt on macOS, bubblewrap on Linux, writable only at

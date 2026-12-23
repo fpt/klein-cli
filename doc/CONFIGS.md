@@ -26,7 +26,7 @@ go run klein/main.go [flags] [prompt]
 |------|------|---------|-------------|
 | `-b`, `--backend` | string | `""` | LLM backend: `openai`, `anthropic`, `gemini`, `codex`, `appserver` |
 | `-m`, `--model` | string | `""` | Model name (overrides settings file) |
-| `-r`, `--role` | string | `"code"` | Role (startup prompt) to open the session with: `code`, `cad`, `claw`, `director`, `game`, `review`, or any startup-capable agent (`explore`, `plan`, `general-purpose`). Naming a *skill* is rejected — see [§4](#4-roles-and-skills) |
+| `-r`, `--role` | string | `"code"` | Role (startup prompt) to open the session with: `code`, `cad`, `claw`, `game`, `review`, or any startup-capable agent (`explore`, `plan`, `general-purpose`). Naming a *skill* is rejected — see [§4](#4-roles-and-skills) |
 | `--workdir` | string | `"."` | Working directory for all file operations |
 | `--settings` | string | `""` | Path to a settings file (see [§2](#2-settings-toml)). Parsed as TOML whatever the file is named — the extension carries no meaning, and a `.json` passed here fails to parse rather than falling back. |
 | `--allowed-tools` | string | `""` | Comma-separated tool names, overrides skill's `allowed-tools` |
@@ -528,7 +528,9 @@ proxy_mcp_servers = ["*"]          # one MCP connection for both models
 defer_mcp_tools   = true
 ```
 
-Start it with `klein -r director`; any other role works too.
+Setting `profile` is all it takes: with any role, klein then tells the session's
+model how to delegate to its workers and review them. A role whose `tools` list
+leaves out `Task` (such as `game`) is unaffected.
 
 `[subagent]` fields:
 
@@ -860,7 +862,7 @@ message with `/<skill>`, and `schedules[].skill` picks one for a scheduled turn.
 | | Role | Skill |
 |---|---|---|
 | File | `roles/{name}/ROLE.md` | `skills/{name}/SKILL.md` |
-| Built-in | `code`, `cad`, `claw`, `director`, `game`, `review` | `github`, `web`, `report`, `research-stock`, `market-narratives`, `create-skill` |
+| Built-in | `code`, `cad`, `claw`, `game`, `review` | `github`, `web`, `report`, `research-stock`, `market-narratives`, `create-skill` |
 | Chosen | Once, at startup | Any time, per turn |
 | Selected by | `-r`, `klein claw`, `klein review` | `ReadSkill`, `/<skill>`, `schedules[].skill` |
 | Listed in `/list` | No | Yes |
@@ -871,7 +873,7 @@ session:
 ```
 $ klein -r report
 Error: "report" is a skill, not a role — roles start a session, skills are used
-within one (roles: cad, claw, code, director, game, review)
+within one (roles: cad, claw, code, game, review)
 ```
 
 Both kinds are searched in the same priority order (last wins), with `roles` or

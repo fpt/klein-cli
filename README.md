@@ -3,7 +3,7 @@
 A CLI-based AI coding agent supporting multiple LLM backends, using the ReAct (Reason and Act) pattern and MessageState with compaction to interact with tools while maintaining context.
 
 A session opens in a **role** — the startup prompt that gives it its identity
-(`code` by default; also `cad`, `claw`, `director`, `game`, `review`). Within a session the agent
+(`code` by default; also `cad`, `claw`, `game`, `review`). Within a session the agent
 reaches **skills**: task capabilities like `web`, `github` or `report`. The
 default `code` role focuses on coding tasks with todo management, built-in
 tools, and user-configured tools via MCP client functionality.
@@ -13,7 +13,8 @@ The name KLEIN is inspired by the Klein bottle, a topological surface with no di
 ## Features
 
 - **Interactive Mode**: REPL-style interface for continuous interaction with conversation memory. Each run starts a fresh session; `--continue` resumes the most recent one
-- **Roles**: `-r` picks the session's startup prompt — `code` (default), `cad` (Fusion/KiCad/Blender), `claw`, `director` (delegates reading to subagents on a second LLM), `game` (Call of Dragons via nautilus-mcp), `review`
+- **Roles**: `-r` picks the session's startup prompt — `code` (default), `cad` (Fusion/KiCad/Blender), `claw`, `game` (Call of Dragons via nautilus-mcp), `review`
+- **Workers**: set `[subagent] profile` in `settings.toml` and subagents run on a second LLM, directed by the session's model — see [CONFIGS.md](doc/CONFIGS.md)
 - **Multiple LLM Backends**: OpenAI GPT, Anthropic Claude, Google Gemini, plus the codex/appserver whole-agent backends
 - **Simplified ReAct Pattern**: Streamlined reasoning and acting with single-action loops for simplicity
 - **Integrated Tools**: File operations, grep search, bash tools, todo tools, and simple web tools

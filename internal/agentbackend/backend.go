@@ -121,6 +121,9 @@ func (b *sharedBackend) EnsureBackendProcess(
 	return turnRunner{runner: b.runner}, noop, nil
 }
 
+// DropsAgentTools implements domain.SharedBackend.
+func (*sharedBackend) DropsAgentTools() bool { return true }
+
 // Select returns an AgentBackend for the configured backend, or nil when the
 // backend needs no external process (every backend other than codex/appserver).
 // opts supplies the approval behavior for the lazy (agent-owned) case.

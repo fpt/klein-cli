@@ -9,6 +9,8 @@ import (
 	"github.com/fpt/klein-cli/pkg/message"
 )
 
+const taskToolName = "Task"
+
 // argRunInBackground is the Task argument that detaches a run.
 const argRunInBackground = "run_in_background"
 
@@ -80,7 +82,7 @@ func (m *TaskAgentToolManager) SetWorker(model string) { m.worker = model }
 // closes over agent state (two-phase init).
 func NewTaskAgentToolManager() *TaskAgentToolManager {
 	m := &TaskAgentToolManager{tools: make(map[message.ToolName]message.Tool)}
-	m.tools["Task"] = &taskAgentTool{manager: m}
+	m.tools[taskToolName] = &taskAgentTool{manager: m}
 	return m
 }
 
@@ -121,7 +123,7 @@ type taskAgentTool struct {
 	manager *TaskAgentToolManager
 }
 
-func (t *taskAgentTool) RawName() message.ToolName { return "Task" }
+func (t *taskAgentTool) RawName() message.ToolName { return taskToolName }
 func (t *taskAgentTool) Name() message.ToolName    { return "Task" }
 
 func (t *taskAgentTool) Description() message.ToolDescription {

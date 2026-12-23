@@ -66,6 +66,7 @@ type Agent struct {
 	// connection having dropped. It sits with the other bools, rather than
 	// beside the field it qualifies, so it packs into their word.
 	codexThreadIsOurs    bool
+	cannotDelegate       bool                // the backend was not given Task (see domain.SharedBackend)
 	interactive          bool                // someone is at the terminal to answer a question
 	skipContext          bool                // --no-context: inherit no AGENTS.md, .claude history, or .klein memory
 	sessionRules         *permission.RuleSet // in-memory allow/deny rules created during this session
@@ -1081,6 +1082,9 @@ func (a *Agent) wireToolsAndBackend(
 		return func() {}, fmt.Errorf("failed to start agent backend: %w", err)
 	}
 	a.SetCodexBackend(runner)
+	if shared, ok := backend.(domain.SharedBackend); ok && shared.DropsAgentTools() {
+		a.cannotDelegate = true
+	}
 	return cleanup, nil
 }
 
@@ -1224,7 +1228,7 @@ func (a *Agent) Invoke(ctx context.Context, userInput string, skillName string, 
 	}
 
 	// Inject stable system prompt from skill content
-	systemPrompt := activeSkill.RenderContent("", a.workingDir)
+	systemPrompt := a.sessionPrompt(activeSkill)
 	if systemPrompt != "" {
 		marker := fmt.Sprintf("[[SKILL_PROMPT:%s]]\n", skillName)
 		candidate := marker + systemPrompt
@@ -1778,7 +1782,7 @@ func (a *Agent) invokeCodex(
 	// started — klein cannot know beforehand which turn that is, because the
 	// reconnect that forces one is discovered inside RunTurn.
 	devInstr := seedInstructions(
-		activeSkill.RenderContent("", a.workingDir),
+		a.sessionPrompt(activeSkill),
 		renderBackendTranscript(a.sharedState.GetMessages()),
 	)
 

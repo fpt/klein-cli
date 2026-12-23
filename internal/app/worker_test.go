@@ -158,7 +158,7 @@ func TestWorker_DirectorGetsTheReportAndNotTheFile(t *testing.T) {
 	}}
 	backend := &taskingBackend{prompt: "what is in the notes?"}
 	a := newDirectedAgent(t, srv, dir, backend)
-	if _, err := a.Invoke(context.Background(), "go", "director"); err != nil {
+	if _, err := a.Invoke(context.Background(), "go", "code"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -191,7 +191,7 @@ func TestWorker_LongReportIsCutAndSaved(t *testing.T) {
 	long := strings.Repeat("報告", 300)
 	backend := &taskingBackend{prompt: "x"}
 	a := newDirectedAgent(t, &responsesServer{steps: []responsesStep{{Text: long}}}, t.TempDir(), backend)
-	if _, err := a.Invoke(context.Background(), "go", "director"); err != nil {
+	if _, err := a.Invoke(context.Background(), "go", "code"); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(backend.result.Text, "[Report cut at 200 of 600 characters; full text: ") {
@@ -211,7 +211,7 @@ func TestWorker_StopsWhenTheTurnEnds(t *testing.T) {
 	defer close(srv.release) // so a failure here does not hang the server's Close
 	backend := &taskingBackend{prompt: "x", abandon: srv.started}
 	a := newDirectedAgent(t, srv, t.TempDir(), backend)
-	if _, err := a.Invoke(context.Background(), "go", "director"); err == nil {
+	if _, err := a.Invoke(context.Background(), "go", "code"); err == nil {
 		t.Fatal("expected the interrupted turn to fail")
 	}
 	select {

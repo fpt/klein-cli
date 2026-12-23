@@ -30,6 +30,8 @@ type BackendRunner interface {
 // backend. The app layer depends only on this interface; the concrete
 // implementation (codex) is injected from the composition root, keeping the
 // app layer free of any concrete backend dependency.
+//
+// One that also implements SharedBackend does not offer the agent's tools.
 type AgentBackend interface {
 	// EnsureBackendProcess starts (or reuses) the backend process for workingDir
 	// and returns the turn runner plus a cleanup func. Both are non-nil on
@@ -39,4 +41,11 @@ type AgentBackend interface {
 	// come from the agent because they act on it, which is why a backend shared
 	// between agents cannot offer them.
 	EnsureBackendProcess(ctx context.Context, workingDir string, tools ...ToolManager) (BackendRunner, func(), error)
+}
+
+// SharedBackend is an AgentBackend whose one process serves many agents.
+type SharedBackend interface {
+	AgentBackend
+	// DropsAgentTools reports that EnsureBackendProcess ignores its tools.
+	DropsAgentTools() bool
 }

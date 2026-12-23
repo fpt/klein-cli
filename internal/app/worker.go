@@ -2,15 +2,18 @@ package app
 
 import (
 	"context"
+	_ "embed" // director.md
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/fpt/klein-cli/internal/config"
 	"github.com/fpt/klein-cli/internal/sandbox"
+	"github.com/fpt/klein-cli/internal/skill"
 	"github.com/fpt/klein-cli/internal/tool"
 	"github.com/fpt/klein-cli/pkg/agent/domain"
 	"github.com/fpt/klein-cli/pkg/client"
@@ -242,6 +245,35 @@ func (a *Agent) withinTurn(ctx context.Context) (context.Context, func(), error)
 	ctx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(turn, cancel)
 	return ctx, func() { stop(); cancel() }, nil
+}
+
+// directorPrompt teaches a session to work through its workers.
+//
+//go:embed director.md
+var directorPrompt string
+
+// directs reports whether a turn run with def can hand work to a worker. There
+// is no role for it: configuring a worker is what makes the session a director.
+func (a *Agent) directs(def *skill.Definition) bool {
+	if a.worker == nil || a.cannotDelegate {
+		return false
+	}
+	for _, limit := range [][]string{a.toolSandbox(), def.Tools} {
+		if len(limit) > 0 && !slices.Contains(limit, tool.DirectorToolNames[0]) {
+			return false
+		}
+	}
+	return true
+}
+
+// sessionPrompt is what def tells the session's model, with how to direct
+// workers when it has any.
+func (a *Agent) sessionPrompt(def *skill.Definition) string {
+	prompt := def.RenderContent("", a.workingDir)
+	if !a.directs(def) {
+		return prompt
+	}
+	return strings.TrimSpace(prompt + "\n\n" + directorPrompt)
 }
 
 // reviewTools are what a director closes a run's changes with; there are none

@@ -323,6 +323,7 @@ func NewRunnerFromSettings(
 		SandboxMode:    settings.Codex.SandboxMode,
 		Cwd:            workingDir,
 		MCPServers:     MCPServersConfig(settings.MCP.Servers, settings.AppServer.ProxyMCPServers),
+		ThreadConfig:   delegationConfig(settings, opts.AgentTools),
 		Tools:          offeredTools,
 		Approver:       backendApprover(opts.Approver),
 		Logger:         backendLogger(opts.Logger),

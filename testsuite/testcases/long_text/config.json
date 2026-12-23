@@ -1,4 +1,4 @@
 {
-  "skill": "respond",
+  "role": "code",
   "allowed_tools": ["TaskCreate", "TaskUpdate"]
 }

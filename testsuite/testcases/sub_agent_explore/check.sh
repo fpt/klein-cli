@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Test sub-agent exploration: verifies that spawn_agent was used and that
+# Test sub-agent exploration: verifies that Task launched sub-agents and that
 # the final response contains the correct values extracted from each file.
 #
 # Arguments: $1 = output file (full klein log), $2 = error file
@@ -10,24 +10,18 @@ error_file="$2"
 
 echo "Testing sub-agent exploration..."
 
-# ─── 1. Verify spawn_agent was called ────────────────────────────────────────
+# ─── 1. Verify sub-agents were launched ──────────────────────────────────────
 
 echo ""
-echo "Checking spawn_agent usage..."
+echo "Checking Task usage..."
 
-if grep -q "spawn_agent" "$output_file" 2>/dev/null; then
-    echo "✓ spawn_agent tool was invoked"
+# klein prints "[agent:<name>] Starting: ..." once per sub-agent. Do not look for
+# the tool's name instead: the prompt, which names it, is echoed in the output.
+spawn_count=$(grep -c "\[agent:[^]]*\] Starting:" "$output_file" 2>/dev/null || true)
+if [ "${spawn_count:-0}" -ge 2 ]; then
+    echo "✓ Task launched $spawn_count sub-agents"
 else
-    echo "✗ spawn_agent was NOT called — agent read files directly instead of spawning sub-agents"
-    exit 1
-fi
-
-# Verify at least two sub-agent invocations (one per file at minimum)
-spawn_count=$(grep -c "sub-agent" "$output_file" 2>/dev/null || echo 0)
-if [ "$spawn_count" -ge 2 ]; then
-    echo "✓ Multiple sub-agent invocations detected ($spawn_count references)"
-else
-    echo "✗ Expected multiple sub-agent invocations, found: $spawn_count"
+    echo "✗ Expected at least 2 sub-agents launched with Task, found: ${spawn_count:-0}"
     exit 1
 fi
 
@@ -80,7 +74,7 @@ echo "✓ $fields_found/4 User struct fields reported"
 echo ""
 echo "🤖 Sub-Agent Explore Assessment:"
 echo "================================="
-echo "✓ spawn_agent was used for file exploration"
+echo "✓ Task was used for file exploration"
 echo "✓ AppVersion (3.7.2) correctly extracted from config.go"
 echo "✓ ListenPort (9042) correctly extracted from server.go"
 echo "✓ User struct fields correctly extracted from users.go"

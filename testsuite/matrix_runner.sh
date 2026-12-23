@@ -138,7 +138,7 @@ is_backend_available() {
 # handed these, so a testcase that requires one cannot pass there — it is not
 # applicable rather than a failure. (Web/market/etc. tools are intentionally NOT
 # listed: those testcases can still succeed via the backend's own capabilities.)
-KLEIN_LOOP_ONLY_TOOLS="EnterPlanMode ExitPlanMode spawn_agent Task"
+KLEIN_LOOP_ONLY_TOOLS="EnterPlanMode ExitPlanMode Task"
 
 # toml_get <file> <dotted.key> — prints a scalar from a TOML file, or "".
 # The backend files moved from JSON to TOML, so jq no longer reads them; python3

@@ -27,11 +27,16 @@ var workerReadTools = map[message.ToolName]bool{
 // workerWriteTools are the built-in tools a write grant opens up.
 var workerWriteTools = map[message.ToolName]bool{"Write": true, "Edit": true, "MultiEdit": true}
 
+const bashToolName = "Bash"
+
 // WorkerPolicy says what one worker run may do beyond reading.
 type WorkerPolicy struct {
 	// Denies, when set, vetoes a call a grant would allow (the user's own deny
 	// rules). args are the spellings a rule may use for the call's target.
 	Denies func(toolName string, args ...string) bool
+	// Bash runs the worker's commands, and must confine them itself: a command
+	// cannot be checked by reading it. nil withholds the tool.
+	Bash domain.ToolManager
 	// Changes records the files a granted write changes.
 	Changes *ChangeSet
 	// WorkingDir is what relative paths resolve against.
@@ -112,6 +117,9 @@ func (g *WorkerGuard) CallTool(
 			g.note(&g.untracked, m.ServerName()+":"+string(name))
 		}
 	} else {
+		if name == bashToolName {
+			return g.bash(ctx, args)
+		}
 		if workerWriteTools[name] {
 			return g.write(ctx, name, args)
 		}
@@ -171,7 +179,8 @@ func (g *WorkerGuard) permits(name message.ToolName, t message.Tool) bool {
 		return m.IsReadOnly() ||
 			(matchesMCPTool(g.policy.MCPTools, m.ServerName(), string(name)) && !g.vetoed(string(name), ""))
 	}
-	return workerReadTools[name] || (workerWriteTools[name] && len(g.policy.Writes) > 0)
+	return workerReadTools[name] || (workerWriteTools[name] && len(g.policy.Writes) > 0) ||
+		(name == bashToolName && g.policy.Bash != nil)
 }
 
 func (g *WorkerGuard) vetoed(toolName string, args ...string) bool {
@@ -186,6 +195,20 @@ func (g *WorkerGuard) CanWrite() bool {
 		}
 	}
 	return false
+}
+
+// CanRunCommands reports whether the worker has a tool to use a Bash grant with.
+func (g *WorkerGuard) CanRunCommands() bool {
+	_, ok := g.GetTools()[bashToolName]
+	return ok
+}
+
+func (g *WorkerGuard) bash(ctx context.Context, args message.ToolArgumentValues) (message.ToolResult, error) {
+	command, _ := args["command"].(string)
+	if g.vetoed(bashToolName, command) {
+		return g.deny(fmt.Sprintf("%s %q", bashToolName, command)), nil
+	}
+	return g.policy.Bash.CallTool(ctx, bashToolName, args) //nolint:wrapcheck // a pass-through wrapper adds nothing
 }
 
 // write runs a file-changing tool if every file it names is granted.

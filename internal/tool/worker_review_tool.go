@@ -17,6 +17,7 @@ const (
 	argWritePaths = "write_paths"
 	argMCPTools   = "mcp_tools"
 	argResume     = "resume"
+	argBash       = "bash"
 
 	decisionAccept = "accept"
 	decisionRevert = "revert"

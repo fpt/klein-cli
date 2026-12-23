@@ -23,6 +23,8 @@ type TaskRequest struct {
 	// reading. They do not carry over to a later resume.
 	WritePaths []string
 	MCPTools   []string
+	// Bash permits running commands, in a sandbox that cannot change files.
+	Bash bool
 	// Background detaches the run: the call returns an id immediately and the
 	// agent keeps going after the turn ends.
 	Background bool
@@ -136,7 +138,8 @@ func (t *taskAgentTool) Description() message.ToolDescription {
 			"check any claim you are going to rely on.\n\n"+
 			"To let a task change files, list them in write_paths, as narrowly as you can. Then review "+
 			"the result: read it with TaskDiff and close it with TaskResolve. No other task can write "+
-			"until you do. A call the worker was refused is listed in its report; pass resume with the "+
+			"until you do. Set bash to let it run a build or tests.\n\n"+
+			"A call the worker was refused is listed in its report; pass resume with the "+
 			"missing permission to let it continue.\n\n", t.manager.worker)
 	}
 
@@ -220,6 +223,12 @@ func (t *taskAgentTool) Arguments() []message.ToolArgument {
 				Type: argTypeArray, Properties: stringItems(),
 			},
 			message.ToolArgument{
+				Name: argBash,
+				Description: "Let this call run shell commands, such as a build or tests. They run in a " +
+					"sandbox: no network, and no writing outside a temporary directory.",
+				Type: argTypeBoolean,
+			},
+			message.ToolArgument{
 				Name: argResume,
 				Description: "Run id (e.g. worker-1) to continue with its context intact; prompt is your " +
 					"follow-up and subagent_type is ignored. Permissions are not remembered: repeat " +
@@ -264,9 +273,10 @@ func (t *taskAgentTool) Handler() func(ctx context.Context, args message.ToolArg
 			return message.NewToolResultError("Task: " + bad.Error()), nil //nolint:nilerr // reported to the model
 		}
 
+		bash, _ := args[argBash].(bool)
 		result, err := t.manager.callback(ctx, TaskRequest{
 			SubagentType: agentName, Prompt: prompt, Background: background,
-			Resume: resume, WritePaths: writePaths, MCPTools: mcpTools,
+			Resume: resume, WritePaths: writePaths, MCPTools: mcpTools, Bash: bash,
 		})
 		if err != nil {
 			return message.NewToolResultError(fmt.Sprintf("Task: subagent %q failed: %v", agentName, err)), nil

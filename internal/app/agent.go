@@ -287,7 +287,7 @@ func (a *Agent) runSubagent(
 			return "", acquireErr
 		}
 		defer release()
-		if guard, err = a.newWorkerGuard(run, opts.grant, subToolManager); err != nil {
+		if guard, err = a.newWorkerGuard(ctx, run, opts.grant, subToolManager); err != nil {
 			return "", err
 		}
 		llm, subToolManager = a.worker.llm, guard
@@ -390,9 +390,17 @@ func (a *Agent) runSubagent(
 // newWorkerGuard bounds a worker's tools, refusing a definition that would be
 // left with none, or that could not use its grant.
 func (a *Agent) newWorkerGuard(
-	run *workerRun, grant workerGrant, tools domain.ToolManager,
+	ctx context.Context, run *workerRun, grant workerGrant, tools domain.ToolManager,
 ) (*tool.WorkerGuard, error) {
+	var bash domain.ToolManager
+	if grant.bash {
+		var err error
+		if bash, err = a.worker.shell(ctx, a.workingDir); err != nil {
+			return nil, err
+		}
+	}
 	guard := tool.NewWorkerGuard(tools, run.files, tool.WorkerPolicy{
+		Bash:       bash,
 		WorkingDir: a.workingDir, Writes: grant.writes, Changes: run.changes, Denies: a.deniedByRules,
 		MCPTools: slices.Concat(a.worker.settings.MCPTools, grant.mcpTools),
 	})
@@ -403,6 +411,9 @@ func (a *Agent) newWorkerGuard(
 		return nil, fmt.Errorf("subagent %q has no tool that changes files, so write_paths is no use to it; "+
 			"use another, such as general-purpose", run.def.Name)
 	}
+	if grant.bash && !guard.CanRunCommands() {
+		return nil, fmt.Errorf("subagent %q does not have Bash; use another, such as general-purpose", run.def.Name)
+	}
 	return guard, nil
 }
 
@@ -411,13 +422,13 @@ func (a *Agent) newWorkerGuard(
 // ones — which is what lets Task absorb the deleted spawn_agent tool.
 func (a *Agent) DispatchTask(ctx context.Context, req tool.TaskRequest) (string, error) {
 	name, task := req.SubagentType, req.Prompt
-	beyondReading := len(req.WritePaths) > 0 || len(req.MCPTools) > 0 || req.Resume != ""
+	beyondReading := len(req.WritePaths) > 0 || len(req.MCPTools) > 0 || req.Bash || req.Resume != ""
 	if beyondReading {
 		switch {
 		case a.worker == nil:
-			return "", errors.New("write_paths, mcp_tools and resume need subagent.profile to be set")
+			return "", errors.New("write_paths, mcp_tools, bash and resume need subagent.profile to be set")
 		case req.Background:
-			return "", errors.New("write_paths, mcp_tools and resume need a run you wait for; drop run_in_background")
+			return "", errors.New("write_paths, mcp_tools, bash and resume need a run you wait for; drop run_in_background")
 		}
 	}
 	if req.Resume != "" {

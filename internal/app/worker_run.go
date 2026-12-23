@@ -46,9 +46,10 @@ type workerGrant struct {
 	writePaths []string // as the director wrote them
 	mcpTools   []string
 	writes     []tool.WriteGrant
+	bash       bool
 }
 
-func (g workerGrant) empty() bool { return len(g.writePaths) == 0 && len(g.mcpTools) == 0 }
+func (g workerGrant) empty() bool { return len(g.writePaths) == 0 && len(g.mcpTools) == 0 && !g.bash }
 
 func (g workerGrant) String() string {
 	var parts []string
@@ -57,6 +58,9 @@ func (g workerGrant) String() string {
 	}
 	if len(g.mcpTools) > 0 {
 		parts = append(parts, "use MCP tools: "+strings.Join(g.mcpTools, ", "))
+	}
+	if g.bash {
+		parts = append(parts, "run commands in a sandbox")
 	}
 	return strings.Join(parts, "; ")
 }
@@ -71,7 +75,7 @@ func parseWorkerGrant(workingDir string, req tool.TaskRequest) (workerGrant, err
 			return workerGrant{}, fmt.Errorf("mcp_tools entry %q: want \"server:tool\" or \"server:*\"", m)
 		}
 	}
-	return workerGrant{writePaths: req.WritePaths, mcpTools: req.MCPTools, writes: writes}, nil
+	return workerGrant{writePaths: req.WritePaths, mcpTools: req.MCPTools, writes: writes, bash: req.Bash}, nil
 }
 
 // begin claims a run for one Task call: the one named by resume, or a new one
@@ -275,11 +279,14 @@ func (a *Agent) approveGrant(ctx context.Context, id string, grant workerGrant) 
 		return nil
 	}
 	if a.planMode != nil && *a.planMode == tool.PlanModeActive {
-		return errors.New("write_paths and mcp_tools are not available while planning")
+		return errors.New("write_paths, mcp_tools and bash are not available while planning")
 	}
 	ask := a.interactive && !a.grantPreapproved(grant)
-	if a.codexBackend != nil {
-		// Its MCP calls through klein are not asked about, so only writing counts.
+	// An app-server using klein's own workspace tools is asked about each one, so
+	// it is treated as klein's own loop is.
+	if a.codexBackend != nil && !a.settings.OffersWorkspaceTools() {
+		// It runs commands and klein's MCP tools without asking, so only writing
+		// counts.
 		ask = len(grant.writes) > 0 && a.settings.Codex.SandboxMode == sandboxReadOnly
 		if ask && !a.interactive {
 			return errors.New("codex.sandbox_mode is read-only and there is no one to ask, so no task may change files")
@@ -308,6 +315,9 @@ func (a *Agent) grantPreapproved(grant workerGrant) bool {
 			behavior, matched = a.permRules.Check(name, arg)
 		}
 		return matched && behavior == permission.RuleAllow
+	}
+	if grant.bash && !allowed(toolBash, "") {
+		return false
 	}
 	for _, p := range grant.writePaths {
 		if !allowed(toolWrite, p) || !allowed(toolEdit, p) {

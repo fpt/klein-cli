@@ -1,7 +1,6 @@
 # Director / worker design
 
-Status: phases 1 (read-only worker) and 2 (grants and review) are implemented.
-Phase 3 is not.
+Status: all three phases are implemented.
 
 ## Summary
 
@@ -90,7 +89,7 @@ defer_mcp_tools   = true
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `Task` | `subagent_type`, `prompt`, `write_paths?`, `mcp_tools?`, `resume?` | Report, run id, files changed, requests denied |
+| `Task` | `subagent_type`, `prompt`, `write_paths?`, `mcp_tools?`, `bash?`, `resume?` | Report, run id, files changed, requests denied |
 | `TaskDiff` | `run_id`, `path?`, `offset?` | Unified diff, paged |
 | `TaskResolve` | `run_id`, `decision` (`accept` / `revert`), `paths?` | What was kept or restored |
 
@@ -133,7 +132,7 @@ denies by default:
 | `Write`, `Edit`, `MultiEdit` | Every path must match `write_paths` |
 | MCP tool with `readOnlyHint: true` | Allowed |
 | Any other MCP tool | Must be in `subagent.mcp_tools` or the task's `mcp_tools` |
-| `Bash` | Not offered in this version |
+| `Bash` | Only with `bash: true` on the task, and then in a sandbox |
 | Everything else (`Task`, schedules, memory writes, …) | Not offered |
 
 - **`write_paths`** holds files or `dir/**`, relative to the working directory.
@@ -144,9 +143,9 @@ denies by default:
 - **MCP is stricter here than in the main loop.** There, a tool with no
   annotations runs unasked. For a worker that would be an unguarded way to write
   files, such as a "save model" tool that never declares itself.
-- **`Bash` is left out because a grant cannot bind it.** `make`, `go run` and
-  `npm install` are on the default allowlist and write wherever they like.
-  Phase 3 brings it back inside an OS sandbox.
+- **`Bash` needs an OS sandbox because a grant cannot bind it.** `make`, `go run`
+  and `npm install` are on the default allowlist and write wherever they like.
+  See [Sandboxed commands](#sandboxed-commands).
 
 ### A denied call does not pause the run
 
@@ -164,9 +163,34 @@ the thread we are trying to keep clean.
 | `read-only`, headless | Refused |
 
 When klein's own loop is the director, it asks for a grant as it would for the
-director's own `Write`, unless a permission rule already allows it.
+director's own `Write`, unless a permission rule already allows it. The same goes
+for an app-server that works through klein's workspace tools (a dialed one, say).
 
 Deny rules in `permissions.json` still win over any grant.
+
+## Sandboxed commands
+
+`internal/sandbox` runs a worker's `Bash` under Seatbelt (macOS) or bubblewrap
+(Linux). Elsewhere, or where the sandbox does not start, a task with `bash: true`
+is refused.
+
+| | Inside the sandbox |
+|---|---|
+| Writes | Only a scratch directory, removed when klein exits. Never the working directory, even at a granted path |
+| Reads | System files, the working directory, language toolchains under home. No other file in home, in temp directories or on other volumes |
+| Network | None. On macOS that includes localhost, so tests that open a port fail |
+| Environment | A short list of variables. API keys are not passed |
+| Processes | Everything a command started is killed when it ends |
+
+The first design made granted paths writable too. That would break review: a
+command can change any number of files, so klein would have to snapshot whole
+trees before each one or let the diff miss some. Commands exist here to build and
+test. Files are changed with `Edit`.
+
+- Build caches go to the scratch directory, so the first build in a session is a
+  cold one. Module downloads are off; dependencies must already be on disk.
+- `Read` refuses files such as `.env`. A command in the working directory can read
+  them, and its output goes to the worker's LLM. That is why `bash` is per task.
 
 ## Review
 
@@ -235,7 +259,7 @@ searches for one.
 2. **Grants and review.** `write_paths`, `mcp_tools`, `resume`, change sets,
    `TaskDiff`, `TaskResolve`.
 3. **Sandboxed `Bash`.** Seatbelt on macOS, bubblewrap on Linux, writable only at
-   the granted paths and a private temp directory. Lets the worker run tests.
+   a scratch directory. Lets the worker run tests.
 
 Not planned yet: `klein claw` and `--serve`. They share one runner between
 sessions, so a delegated call must first be routed by thread id. Also later: an

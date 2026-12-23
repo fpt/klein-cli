@@ -547,6 +547,10 @@ With a profile set, subagents are **read-only by default**: no `Write`, `Edit` o
   rules in `permissions.json` still win, and `dir/**` never covers `.git`,
   `.klein`, `.claude`, `.agents` or `.codex`.
 - `mcp_tools` lists extra MCP tools, in the same form as the setting.
+- `bash` lets the call run shell commands in a sandbox (Seatbelt on macOS,
+  `bwrap` on Linux, which must be installed). They have no network, cannot change
+  the working directory, and cannot read the rest of your home directory. They can
+  read every file in the working directory, `.env` included.
 - `resume` continues an earlier run by its id. Permissions do not carry over.
 
 klein records what a permitted call changes. The session reads it with `TaskDiff`

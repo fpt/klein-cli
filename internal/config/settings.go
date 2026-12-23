@@ -1238,3 +1238,26 @@ func createSettingsFileAtPath(settingsPath string) (*Settings, error) {
 
 	return settings, nil
 }
+
+// OffersWorkspaceTools reports whether klein supplies an app-server with its own
+// workspace tools (Write, Bash, …), which ask the user before acting.
+//
+// The default follows the transport, because the server's own behavior does. A
+// dialed server lends no filesystem or shell tools of its own — over a socket
+// that carries no identity, its built-ins would act with the privileges of
+// whoever started it, for whoever happened to connect — so klein's are the only
+// hands the model has, and they are on unless the user says otherwise. A spawned
+// server is klein's own child with klein's privileges and working tools already,
+// so there klein's are a substitution and stay off until asked for.
+//
+// Appserver-only, like dialAddress: the setting lives in that block, and codex
+// brings its own shell and apply_patch that klein has no business shadowing.
+func (s *Settings) OffersWorkspaceTools() bool {
+	if s.LLM.Backend != BackendAppServer {
+		return false
+	}
+	if explicit := s.AppServer.WorkspaceTools; explicit != nil {
+		return *explicit
+	}
+	return s.AppServer.Address != ""
+}

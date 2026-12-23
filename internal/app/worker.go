@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/fpt/klein-cli/internal/config"
+	"github.com/fpt/klein-cli/internal/sandbox"
 	"github.com/fpt/klein-cli/internal/tool"
 	"github.com/fpt/klein-cli/pkg/agent/domain"
 	"github.com/fpt/klein-cli/pkg/client"
@@ -25,9 +26,13 @@ type worker struct {
 	// conversation, and reports in the director's.
 	dir      string
 	settings config.SubagentSettings
-	runs     []*workerRun // oldest first; guarded by mu
-	seq      int          // guarded by mu
+	sandbox  *tool.BashToolManager // made on first use; guarded by sandboxMu
+	scratch  string                // what sandboxed commands may write to; likewise
+	runs     []*workerRun          // oldest first; guarded by mu
+	seq      int                   // guarded by mu
 	mu       sync.Mutex
+
+	sandboxMu sync.Mutex
 }
 
 // newWorker builds the worker settings ask for, or returns nil when subagents
@@ -57,10 +62,44 @@ func newWorker(settings *config.Settings, llm domain.LLM, dir string) (*worker, 
 		}
 		dir, cleanup = tmp, func() { _ = os.RemoveAll(tmp) }
 	}
-	return &worker{
+	w := &worker{
 		llm: llm, slots: make(chan struct{}, settings.Subagent.Parallel()),
 		dir: dir, settings: settings.Subagent,
-	}, cleanup, nil
+	}
+	return w, func() { w.removeScratch(); cleanup() }, nil
+}
+
+// shell returns the workers' Bash. Its commands can read the working directory
+// but change nothing outside a scratch directory, so a run's change set stays a
+// complete account of what it did. The scratch directory lasts as long as the
+// session, because it holds the build caches.
+func (w *worker) shell(ctx context.Context, workingDir string) (domain.ToolManager, error) {
+	w.sandboxMu.Lock()
+	defer w.sandboxMu.Unlock()
+	if w.sandbox != nil {
+		return w.sandbox, nil
+	}
+	if w.scratch == "" {
+		dir, err := os.MkdirTemp("", "klein-sandbox-")
+		if err != nil {
+			return nil, fmt.Errorf("creating the sandbox's directory: %w", err)
+		}
+		w.scratch = dir
+	}
+	box, err := sandbox.New(ctx, workingDir, w.scratch, w.dir)
+	if err != nil {
+		return nil, fmt.Errorf("a worker cannot run commands here: %w", err)
+	}
+	w.sandbox = tool.NewBashToolManager(tool.BashConfig{WorkingDir: workingDir, Run: box.Run})
+	return w.sandbox, nil
+}
+
+func (w *worker) removeScratch() {
+	w.sandboxMu.Lock()
+	defer w.sandboxMu.Unlock()
+	if w.scratch != "" {
+		_ = os.RemoveAll(w.scratch)
+	}
 }
 
 // nextID names a new run. The caller holds mu.
@@ -87,8 +126,8 @@ const maxWithheldListed = 40
 const workerInstructions = "# Working for a director\n\n" +
 	"Another agent gives you tasks and reads only your final message. This section " +
 	"overrides anything above that conflicts with it.\n\n" +
-	"- You can read, search and fetch. You cannot run commands. Each task ends with the files " +
-	"you may change, if any. If it needs another change, describe that change exactly (file, " +
+	"- You can read, search and fetch. Each task ends with what else you may do. If it needs a " +
+	"file changed that you may not change, describe that change exactly (file, " +
 	"line, new text) instead of attempting it.\n" +
 	"- Keep the final message short: the answer first, then the evidence as `file:line`. Do " +
 	"not paste file contents beyond the lines that matter.\n" +
@@ -103,6 +142,13 @@ func workerPermissions(guard *tool.WorkerGuard, grant workerGrant) string {
 		fmt.Fprintf(&b, "Files you may change: %s", strings.Join(grant.writePaths, ", "))
 	} else {
 		b.WriteString("Files you may change: none")
+	}
+	if grant.bash {
+		b.WriteString("\nCommands: Bash works, without network access. It cannot change files outside $TMPDIR; " +
+			"use Write and Edit for the files above. A failure to write elsewhere, to connect, or to open " +
+			"a port is the sandbox's doing and not a finding about the code")
+	} else {
+		b.WriteString("\nCommands: none")
 	}
 	if withheld := guard.WithheldMCPTools(); len(withheld) > 0 {
 		more := ""

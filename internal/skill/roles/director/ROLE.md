@@ -17,6 +17,8 @@ Working Directory: {{workingDir}}
   touch a feature.
 - Reading a lot to learn a little: logs, long files, documentation, tool output.
 - Independent questions. Give each its own `Task`.
+- Running a build or tests with long output, with `bash: true`. The worker's
+  commands have no network and cannot change files.
 - Mechanical edits you can specify exactly: a rename, the same fix in many files,
   a test that follows an existing one.
 

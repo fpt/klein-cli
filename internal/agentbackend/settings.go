@@ -190,7 +190,7 @@ func splitOfferedManagers(
 		tool.NewMemoryToolManager(settings.MemoryDir()),
 		tool.NewScheduleToolManager(settings.SchedulesFile()),
 	}
-	if wantsWorkspaceTools(settings) {
+	if settings.OffersWorkspaceTools() {
 		managers = append(managers, newWorkspaceTools(settings, workingDir))
 	}
 	// Live managers from the caller (klein's connected MCP servers). Skipped when
@@ -231,28 +231,6 @@ func splitOfferedManagers(
 // therefore exactly today's behavior, which is what makes extending it safe.
 func defersMCPTools(settings *config.Settings) bool {
 	return settings.AppServer.DeferMCPTools
-}
-
-// wantsWorkspaceTools reports whether klein should supply the workspace tools.
-//
-// The default follows the transport, because the server's own behavior does. A
-// dialed server lends no filesystem or shell tools of its own — over a socket
-// that carries no identity, its built-ins would act with the privileges of
-// whoever started it, for whoever happened to connect — so klein's are the only
-// hands the model has, and they are on unless the user says otherwise. A spawned
-// server is klein's own child with klein's privileges and working tools already,
-// so there klein's are a substitution and stay off until asked for.
-//
-// Appserver-only, like dialAddress: the setting lives in that block, and codex
-// brings its own shell and apply_patch that klein has no business shadowing.
-func wantsWorkspaceTools(settings *config.Settings) bool {
-	if settings.LLM.Backend != config.BackendAppServer {
-		return false
-	}
-	if explicit := settings.AppServer.WorkspaceTools; explicit != nil {
-		return *explicit
-	}
-	return settings.AppServer.Address != ""
 }
 
 // validateWorkspaceTools rejects the one combination that cannot work: a dialed

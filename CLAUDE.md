@@ -180,6 +180,8 @@ This is a Go-based skill-driven coding agent that uses SKILL.md-configured skill
 - `internal/skill/` - Skill definitions and loading:
   - `skills/*/SKILL.md` - Built-in skill definitions (YAML frontmatter + markdown)
   - Skill loading, parsing, and tool filtering logic
+- `internal/sandbox/` - Runs a worker subagent's `Bash` under Seatbelt (macOS) or bubblewrap
+  (Linux): no network, writes only to a scratch directory. See `doc/director_worker_design.md`
 - `internal/review/` - AI code review support (the `klein review` subcommand):
   - `diff.go` - Unified diff parser + commentable new-side line ranges (validation)
   - `enrich.go` - Annotated diff rendering with ±N context lines read from the checkout

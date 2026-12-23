@@ -403,10 +403,10 @@ func TestWantsWorkspaceTools_IsAppServerOnly(t *testing.T) {
 
 	codex := settingsWithWorkspaceTools(t, true)
 	codex.LLM.Backend = config.BackendCodex
-	if wantsWorkspaceTools(codex) {
+	if codex.OffersWorkspaceTools() {
 		t.Error("appserver.workspace_tools must not reach the codex backend")
 	}
-	if !wantsWorkspaceTools(settingsWithWorkspaceTools(t, true)) {
+	if !settingsWithWorkspaceTools(t, true).OffersWorkspaceTools() {
 		t.Error("appserver.workspace_tools did not take effect for its own backend")
 	}
 }
@@ -453,8 +453,8 @@ func TestWantsWorkspaceTools(t *testing.T) {
 			settings.AppServer.Address = tc.address
 			settings.AppServer.WorkspaceTools = tc.explicit
 
-			if got := wantsWorkspaceTools(settings); got != tc.want {
-				t.Errorf("wantsWorkspaceTools = %v, want %v", got, tc.want)
+			if got := settings.OffersWorkspaceTools(); got != tc.want {
+				t.Errorf("OffersWorkspaceTools = %v, want %v", got, tc.want)
 			}
 		})
 	}

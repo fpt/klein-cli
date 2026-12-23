@@ -5,9 +5,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/fpt/klein-cli/internal/config"
 	"github.com/fpt/klein-cli/internal/permission"
 	"github.com/fpt/klein-cli/internal/skill"
 	"github.com/fpt/klein-cli/internal/tool"
@@ -245,6 +247,72 @@ func TestApproveGrant_NativeDirector(t *testing.T) {
 		if asked != tc.asks || (err != nil) != tc.asks {
 			t.Errorf("%s: asked = %v, err = %v, want asked = %v", name, asked, err, tc.asks)
 		}
+	}
+}
+
+// An app-server working through klein's own Write is asked about each one, so a
+// grant there needs the user too, whatever the sandbox mode.
+func TestApproveGrant_WorkspaceToolsDirector(t *testing.T) {
+	t.Parallel()
+	for address, asks := range map[string]bool{"host:1": true, "": false} {
+		settings := config.GetDefaultSettings()
+		settings.LLM.Backend = config.BackendAppServer
+		settings.AppServer.Address = address
+		asked := false
+		a := &Agent{
+			interactive: true, sessionRules: &permission.RuleSet{}, permRules: &permission.RuleSet{}, out: io.Discard,
+			settings: settings, codexBackend: &scriptedDirector{},
+			confirm: func(string) bool { asked = true; return true },
+		}
+		if err := a.approveGrant(context.Background(), "worker-1", workerGrant{bash: true}); err != nil {
+			t.Fatal(err)
+		}
+		if asked != asks {
+			t.Errorf("address %q: asked = %v, want %v", address, asked, asks)
+		}
+	}
+}
+
+func TestWorkerRun_Bash(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "darwin" {
+		t.Skip("CI machines may lack bubblewrap; internal/sandbox covers Linux")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bash := func(command string) responsesStep {
+		return responsesStep{Tool: "Bash", Args: map[string]any{"command": command}}
+	}
+	srv := &responsesServer{steps: []responsesStep{
+		bash("cat a.txt | tr a-z A-Z; echo x > a.txt"), bash("git push"),
+		{Text: "ran"},
+		bash("echo again"),
+		{Text: "could not"},
+	}}
+	setup := func(a *Agent) {
+		a.permRules = &permission.RuleSet{Rules: []permission.PermissionRule{
+			{Tool: toolBash, Pattern: "git push*", Behavior: permission.RuleDeny},
+		}}
+	}
+	a := runDirector(t, srv, dir, setup, func(call callFunc) {
+		wantText(t, "with bash", call("Task", task("x", message.ToolArgumentValues{
+			"bash": true, "write_paths": []any{"a.txt"},
+		})), "No files changed", `Denied: Bash "git push"`)
+		if !strings.Contains(srv.bodies[1], "HELLO") || !strings.Contains(srv.bodies[1], "not permitted") {
+			t.Errorf("the command's output did not reach the worker:\n%s", srv.bodies[1])
+		}
+		wantText(t, "resumed without", call("Task", message.ToolArgumentValues{"prompt": "x", "resume": "worker-1"}), "Denied: Bash")
+	})
+	fileIs(t, filepath.Join(dir, "a.txt"), "hello")
+	scratch := a.worker.scratch
+	if scratch == "" {
+		t.Fatal("no scratch directory was made")
+	}
+	a.worker.removeScratch()
+	if _, err := os.Stat(scratch); !os.IsNotExist(err) {
+		t.Errorf("%s was left behind", scratch)
 	}
 }
 

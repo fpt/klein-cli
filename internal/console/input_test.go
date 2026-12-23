@@ -1,6 +1,7 @@
 package console
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
@@ -147,4 +148,23 @@ func TestDiscardKeepsScriptedInput(t *testing.T) {
 			t.Errorf("got %q", got)
 		}
 	})
+}
+
+func TestLeaseReadStopsAtTheEndOfAnAnswer(t *testing.T) {
+	for _, answer := range []string{"y\n", "\r", "\x03"} {
+		synctest.Test(t, func(t *testing.T) {
+			keys := make(typed, 1)
+			keys <- answer + "next"
+			in := NewInput(keys)
+			l := lease(t, in, t.Context())
+			if _, err := bufio.NewReader(l).ReadString(answer[len(answer)-1]); err != nil {
+				t.Error(err)
+			}
+			_ = l.Close()
+			close(keys)
+			if got := readSome(t, in); got != "next" {
+				t.Errorf("after %q the next reader got %q", answer, got)
+			}
+		})
+	}
 }

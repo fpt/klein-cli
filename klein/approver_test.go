@@ -125,3 +125,27 @@ func TestWithdrawnApprovalIsNotAsked(t *testing.T) {
 		t.Errorf("screen shows %q, want only the output that followed", got)
 	}
 }
+
+func TestApprovalNeedsAFinishedLine(t *testing.T) {
+	var screen bytes.Buffer
+	approver := terminalApprover{
+		backend: "codex", gate: console.NewGate(&screen), in: console.NewInput(strings.NewReader("y")), out: &screen,
+	}
+	if approver.Approve(t.Context(), agentserver.ApprovalRequest{Summary: "make"}) {
+		t.Error("approved by input that ended before Enter")
+	}
+}
+
+// One read of the terminal can bring the answer and the next message together.
+func TestApprovalLeavesWhatFollowsTheAnswer(t *testing.T) {
+	p := ask(t, t.Context())
+	fmt.Fprint(p.keys, "y\nnext message\n")
+	if !p.verdict(t) {
+		t.Error("not approved")
+	}
+	go fmt.Fprint(p.keys, "too late\n") // so that a loss fails instead of hanging
+	b := make([]byte, 100)
+	if n, err := p.in.Read(b); err != nil || string(b[:n]) != "next message\n" {
+		t.Errorf("the REPL read %q, %v", b[:n], err)
+	}
+}

@@ -712,12 +712,12 @@ func (t terminalApprover) Approve(ctx context.Context, req agentserver.ApprovalR
 
 	fmt.Fprintf(t.out, "\n🔐 %s wants to %s:\n    %s\nApprove? [y/N] ",
 		t.backend, approvalPhrase(req.Kind), req.Summary)
-	line, _ := bufio.NewReader(keys).ReadString('\n') // what an error cuts short is no yes
+	line, err := bufio.NewReader(keys).ReadString('\n')
 	if ctx.Err() != nil {
 		fmt.Fprintln(t.out, "\n(no longer needed)")
 	}
-	if !release() {
-		return false
+	if !release() || err != nil {
+		return false // a line cut short is not an answer
 	}
 	ans := strings.ToLower(strings.TrimSpace(line))
 	return ans == "y" || ans == "yes"

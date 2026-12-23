@@ -92,7 +92,13 @@ func (in *Input) Lease(ctx context.Context) (*Lease, error) {
 	return l, nil
 }
 
-// Read implements io.Reader.
+// answerEnds are the keys that finish an answer: Enter, either way a terminal
+// sends it, and Ctrl+C.
+const answerEnds = "\r\n\x03"
+
+// Read implements io.Reader. One call never goes past the end of an answer.
+// Prompts read through buffers of their own, which would otherwise take in what
+// was typed after the answer and be thrown away with it.
 func (l *Lease) Read(p []byte) (int, error) { return l.in.read(l.ctx, l, p) }
 
 // Close hands the input back. Anything it did not read is left for the next.
@@ -160,7 +166,13 @@ func (in *Input) read(ctx context.Context, owner *Lease, p []byte) (int, error) 
 			return 0, io.EOF
 		case in.lease != owner:
 		case len(in.buf) > 0:
-			n := copy(p, in.buf)
+			next := in.buf
+			if owner != nil {
+				if end := bytes.IndexAny(next, answerEnds); end >= 0 {
+					next = next[:end+1]
+				}
+			}
+			n := copy(p, next)
 			in.buf = in.buf[n:]
 			return n, nil
 		case in.err != nil:

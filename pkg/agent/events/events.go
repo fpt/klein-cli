@@ -11,6 +11,9 @@ type EventType string
 
 const (
 	EventTypeThinkingChunk EventType = "thinking_chunk"
+	// EventTypeTextChunk carries the answer's text as it is generated. The whole
+	// of it comes again in EventTypeResponse or the turn's result.
+	EventTypeTextChunk     EventType = "text_chunk"
 	EventTypeToolCallStart EventType = "tool_call_start"
 	EventTypeToolCallEnd   EventType = "tool_call_end"
 	EventTypeToolResult    EventType = "tool_result"
@@ -42,6 +45,11 @@ type IterationInfo struct {
 
 // ThinkingChunkData contains thinking content
 type ThinkingChunkData struct {
+	Content string `json:"content"`
+}
+
+// TextChunkData contains a piece of the answer
+type TextChunkData struct {
 	Content string `json:"content"`
 }
 

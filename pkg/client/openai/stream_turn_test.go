@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -155,5 +157,49 @@ func TestChatWithToolChoice_FailedEventIsError(t *testing.T) {
 		domain.NewToolChoiceAuto(), false, nil)
 	if err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Errorf("err = %v, want the failure message", err)
+	}
+}
+
+// The text of an answer goes to whoever watches the call, and nothing of it to
+// the terminal: only the application knows when that may be written to.
+func TestStreamedTextGoesToItsSinkOnly(t *testing.T) { //nolint:paralleltest // it replaces os.Stdout
+	srv, _ := sseServer(t,
+		textDelta(1, "Let me "), textDelta(2, "look."),
+		`{"type":"response.function_call_arguments.delta","sequence_number":3,"item_id":"fc_1",`+
+			`"output_index":1,"delta":"{\"file_path\":\"a.go\"}"}`,
+		completedEvent(`{"type":"function_call","id":"fc_1","call_id":"call_1","name":"Read",`+
+			`"arguments":"{\"file_path\":\"a.go\"}","status":"completed"}`),
+	)
+	stdout, err := os.Create(filepath.Join(t.TempDir(), "stdout"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdout.Close()
+	terminal := os.Stdout
+	os.Stdout = stdout
+	defer func() { os.Stdout = terminal }()
+
+	ask := []message.Message{message.NewChatMessage(message.MessageTypeUser, "hi")}
+	c := newTestClient(t, srv.URL)
+	for name, call := range map[string]func(context.Context) error{
+		"Chat": func(ctx context.Context) error { _, err := c.Chat(ctx, ask, true, nil); return err },
+		"ChatWithToolChoice": func(ctx context.Context) error {
+			_, err := c.ChatWithToolChoice(ctx, ask, domain.ToolChoice{Type: domain.ToolChoiceAuto}, true, nil)
+			return err
+		},
+	} {
+		var seen string
+		if err := call(message.WithTextStream(t.Context(), func(text string) { seen += text })); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if seen != "Let me look." {
+			t.Errorf("%s: the sink got %q", name, seen)
+		}
+		if err := call(t.Context()); err != nil {
+			t.Errorf("%s without a sink: %v", name, err)
+		}
+	}
+	if printed, _ := os.ReadFile(stdout.Name()); len(printed) != 0 {
+		t.Errorf("printed %q", printed)
 	}
 }

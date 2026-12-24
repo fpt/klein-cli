@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -132,5 +134,66 @@ func TestCtrlCAtAQuestionStopsTheLoop(t *testing.T) {
 		if m.Type() == message.MessageTypeAssistant && strings.Contains(m.Content(), "carried on") {
 			t.Error("the turn went on")
 		}
+	}
+}
+
+// A worker that streams while a question is up is heard only after the answer,
+// whatever that is, and then in full and without cursor movements, which would
+// land on whatever line is current by then.
+func TestWorkerStreamWaitsForTheAnswer(t *testing.T) {
+	t.Parallel()
+	const question = "Approve? [y/N] "
+	for name, answer := range map[string]error{
+		"yes": nil, "no": errGrantDeclined, "ctrl-c": promptui.ErrInterrupt,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			srv := &responsesServer{steps: []responsesStep{
+				{Text: "Let me look.", Tool: "Read", Args: map[string]any{"file_path": "a.txt"}}, {Text: "It says x."},
+			}}
+			var screen strings.Builder
+			director := &scriptedDirector{}
+			a := newDirectedAgent(t, srv, dir, director)
+			a.out = console.NewGate(&screen)
+			director.script = func(call callFunc) {
+				ctx, done, err := a.withinTurn(t.Context())
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer done()
+				got := a.ask(ctx, func(_ context.Context, w io.Writer) error {
+					before := screen.Len()
+					fmt.Fprint(w, question)
+					wantText(t, "report", call("Task", task("look", nil)), "It says x.")
+					if shown := screen.String()[before:]; shown != question {
+						t.Errorf("while asking, the screen shows %q", shown)
+					}
+					return answer
+				})
+				if !errors.Is(got, answer) {
+					t.Errorf("answer = %v, want %v", got, answer)
+				}
+			}
+			_, err := a.Invoke(t.Context(), "go", "code")
+			if cancelled := errors.Is(err, errCancelledAtPrompt); cancelled != (name == "ctrl-c") {
+				t.Errorf("Invoke: %v", err)
+			}
+			_, after, _ := strings.Cut(screen.String(), question)
+			for _, want := range []string{"Let me look.\n", "] Read map", "It says x.\n"} {
+				if strings.Count(after, want) != 1 {
+					t.Errorf("after the answer, %q is not there once:\n%q", want, after)
+				}
+			}
+			for _, bad := range []string{`{"file_path"`, "\r"} {
+				if strings.Contains(after, bad) {
+					t.Errorf("after the answer, the screen has %q:\n%q", bad, after)
+				}
+			}
+		})
 	}
 }

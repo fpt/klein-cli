@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fpt/klein-cli/pkg/agent/domain"
@@ -51,6 +52,7 @@ type ReAct struct {
 	maxIterations    int                 // configurable loop limit
 	eventEmitter     events.EventEmitter // emitter for agent events
 	thinkingChan     chan string         // channel for streaming thinking chunks
+	midLine          atomic.Bool         // whether streamed output left the cursor after some text
 	status           domain.AgentStatus
 	currentIteration int // current iteration count
 	pendingToolCall  message.Message
@@ -250,6 +252,7 @@ func (r *ReAct) Run(ctx context.Context, input string, images ...string) (messag
 		for chunk := range thinking {
 			// Only emit non-empty chunks - empty strings were used for end signaling
 			if chunk != "" {
+				r.midLine.Store(true)
 				r.eventEmitter.EmitEvent(events.EventTypeThinkingChunk, events.ThinkingChunkData{
 					Content: chunk,
 				})
@@ -389,14 +392,22 @@ func (r *ReAct) runInternal(ctx context.Context) (message.Message, error) {
 		var err error
 
 		// Check if we have tools available and should use tool calling
+		chatCtx := message.WithTextStream(ctx, func(text string) {
+			r.midLine.Store(true)
+			r.eventEmitter.EmitEvent(events.EventTypeTextChunk, events.TextChunkData{Content: text})
+		})
 		if r.toolManager != nil && len(r.toolManager.GetTools()) > 0 {
 			// Use tool choice auto to let the LLM decide when to use tools
-			resp, err = r.chatWithToolChoice(ctx, messages, domain.ToolChoice{Type: domain.ToolChoiceAuto}, r.thinkingChan)
+			resp, err = r.chatWithToolChoice(chatCtx, messages, domain.ToolChoice{Type: domain.ToolChoiceAuto}, r.thinkingChan)
 		} else {
 			// Fall back to thinking if supported, otherwise regular chat
-			resp, err = r.chatWithThinkingIfSupported(ctx, messages, r.thinkingChan)
+			resp, err = r.chatWithThinkingIfSupported(chatCtx, messages, r.thinkingChan)
 		}
 
+		// What follows, an error included, starts on a line of its own.
+		if r.midLine.Swap(false) {
+			r.eventEmitter.EmitEvent(events.EventTypeTextChunk, events.TextChunkData{Content: "\n"})
+		}
 		if err != nil {
 			// Check if the error is due to context cancellation
 			if ctx.Err() == context.Canceled {
@@ -406,8 +417,6 @@ func (r *ReAct) runInternal(ctx context.Context) (message.Message, error) {
 			return nil, fmt.Errorf("failed to get response from LLM client: %w", err)
 		}
 
-		// Clear waiting indicator and show minified response
-		fmt.Print("\r                    \r") // Clear the "Thinking..." line
 		// Annotate and log token usage when available
 		r.annotateAndLogUsage(resp)
 		// Accumulate usage for the run-level token budget (every LLM call).

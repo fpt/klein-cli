@@ -571,6 +571,9 @@ The backend goes on working while it waits for an answer, and so do its
 subagents. So the interactive surfaces send all streamed output, the console log
 included, through a `console.Gate`, and a prompt holds it until it is answered:
 otherwise the question scrolls away and a waiting klein looks like a hung one.
+That only works if nothing prints on its own. A client in `pkg/client` reports
+the text it streams with `message.StreamText`, and the ReAct loop turns it into
+`EventTypeTextChunk` for whoever owns the output.
 `Agent.Invoke` opens the gate when the turn ends, which also dismisses a prompt
 still on screen; so does the backend withdrawing the request.
 klein's own prompts (tool approvals, worker grants, `AskUserQuestion` and plan

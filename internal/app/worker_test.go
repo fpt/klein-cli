@@ -24,7 +24,8 @@ import (
 )
 
 // responsesServer is an OpenAI-compatible model server that plays a script, one
-// step per request. A step is a function call, or final text when Tool is "".
+// step per request. A step is a function call, with Text said before it, or final
+// text when Tool is "".
 type responsesServer struct {
 	// started, when set, is closed by the first request, which then waits until
 	// the client goes away or release is closed.
@@ -73,8 +74,11 @@ func (s *responsesServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		data, _ := json.Marshal(fields)
 		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", kind, data)
 	}
-	if step.Tool == "" {
+	if step.Text != "" {
 		emit("response.output_text.delta", map[string]any{"item_id": item["id"], "delta": step.Text})
+	}
+	if step.Tool != "" {
+		emit("response.function_call_arguments.delta", map[string]any{"item_id": item["id"], "delta": item["arguments"]})
 	}
 	emit("response.output_item.done", map[string]any{"output_index": 0, "item": item})
 	emit("response.completed", map[string]any{"response": map[string]any{

@@ -366,6 +366,10 @@ func (a *Agent) runSubagent(
 			if data, ok := event.Data.(events.ThinkingChunkData); ok {
 				fmt.Fprintf(writer, "\x1b[90m%s", data.Content)
 			}
+		case events.EventTypeTextChunk:
+			if data, ok := event.Data.(events.TextChunkData); ok {
+				fmt.Fprint(writer, data.Content)
+			}
 		case events.EventTypeResponse:
 			fmt.Fprint(writer, "\x1b[0m")
 		}
@@ -2003,6 +2007,11 @@ func (a *Agent) setupEventHandlers(emitter events.EventEmitter) {
 					a.thinkingStarted = true
 				}
 				fmt.Fprintf(writer, "\x1b[90m%s", data.Content)
+			}
+
+		case events.EventTypeTextChunk:
+			if data, ok := event.Data.(events.TextChunkData); ok {
+				fmt.Fprint(writer, data.Content)
 			}
 
 		case events.EventTypeResponse:

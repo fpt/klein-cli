@@ -382,17 +382,14 @@ func (c *OpenAIClient) chatWithStreaming(ctx context.Context, messages []message
 		// Check the event type to handle different kinds of deltas appropriately
 		switch eventData := event.AsAny().(type) {
 		case responses.ResponseTextDeltaEvent:
-			// This is regular text content - display and accumulate it
+			// This is regular text content - report and accumulate it
 			if eventData.Delta != "" {
-				fmt.Print(eventData.Delta)
+				message.StreamText(ctx, eventData.Delta)
 				responseBuilder.WriteString(eventData.Delta)
 			}
 		case responses.ResponseFunctionCallArgumentsDeltaEvent:
-			// This is tool call arguments - display but don't accumulate as response text
-			if eventData.Delta != "" {
-				fmt.Print(eventData.Delta)
-				// Note: We don't add this to responseBuilder since it's tool call args
-			}
+			// Not text, though the default case would take it for that. The
+			// finished call carries the arguments.
 		case responses.ResponseReasoningTextDeltaEvent:
 			// This is reasoning content - accumulate it for thinking
 			if eventData.Delta != "" {
@@ -419,14 +416,13 @@ func (c *OpenAIClient) chatWithStreaming(ctx context.Context, messages []message
 		default:
 			// For other event types, try to extract text delta
 			if textEvent := event.AsResponseOutputTextDelta(); textEvent.Delta != "" {
-				fmt.Print(textEvent.Delta)
+				message.StreamText(ctx, textEvent.Delta)
 				responseBuilder.WriteString(textEvent.Delta)
 			}
 		}
 
 		// Check if we have a completed response
-		if completedEvent := event.AsResponseCompleted(); completedEvent.Type != "" {
-			fmt.Println()
+		if event.Type == "response.completed" {
 			break
 		}
 	}
@@ -723,17 +719,14 @@ func (c *OpenAIClient) chatWithToolChoiceStreaming(ctx context.Context, params r
 		// Check the event type to handle different kinds of deltas appropriately
 		switch eventData := event.AsAny().(type) {
 		case responses.ResponseTextDeltaEvent:
-			// This is regular text content - display and accumulate it
+			// This is regular text content - report and accumulate it
 			if eventData.Delta != "" {
-				fmt.Print(eventData.Delta)
+				message.StreamText(ctx, eventData.Delta)
 				responseBuilder.WriteString(eventData.Delta)
 			}
 		case responses.ResponseFunctionCallArgumentsDeltaEvent:
-			// This is tool call arguments - display but don't accumulate as response text
-			if eventData.Delta != "" {
-				fmt.Print(eventData.Delta)
-				// Note: We don't add this to responseBuilder since it's tool call args
-			}
+			// Not text, though the default case would take it for that. The
+			// finished call carries the arguments.
 		case responses.ResponseReasoningTextDeltaEvent:
 			// This is reasoning content - accumulate it for thinking
 			if eventData.Delta != "" {
@@ -760,7 +753,7 @@ func (c *OpenAIClient) chatWithToolChoiceStreaming(ctx context.Context, params r
 		default:
 			// For other event types, try to extract text delta
 			if textEvent := event.AsResponseOutputTextDelta(); textEvent.Delta != "" {
-				fmt.Print(textEvent.Delta)
+				message.StreamText(ctx, textEvent.Delta)
 				responseBuilder.WriteString(textEvent.Delta)
 			}
 		}
@@ -780,7 +773,6 @@ func (c *OpenAIClient) chatWithToolChoiceStreaming(ctx context.Context, params r
 			return nil, fmt.Errorf("responses API response failed: %s", event.AsResponseFailed().Response.Error.Message)
 		}
 		if final != nil {
-			fmt.Println()
 			break
 		}
 	}

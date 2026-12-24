@@ -404,6 +404,10 @@ func (r *ReAct) runInternal(ctx context.Context) (message.Message, error) {
 			resp, err = r.chatWithThinkingIfSupported(chatCtx, messages, r.thinkingChan)
 		}
 
+		// What follows, an error included, starts on a line of its own.
+		if r.midLine.Swap(false) {
+			r.eventEmitter.EmitEvent(events.EventTypeTextChunk, events.TextChunkData{Content: "\n"})
+		}
 		if err != nil {
 			// Check if the error is due to context cancellation
 			if ctx.Err() == context.Canceled {
@@ -413,10 +417,6 @@ func (r *ReAct) runInternal(ctx context.Context) (message.Message, error) {
 			return nil, fmt.Errorf("failed to get response from LLM client: %w", err)
 		}
 
-		// What follows starts on a line of its own.
-		if r.midLine.Swap(false) {
-			r.eventEmitter.EmitEvent(events.EventTypeTextChunk, events.TextChunkData{Content: "\n"})
-		}
 		// Annotate and log token usage when available
 		r.annotateAndLogUsage(resp)
 		// Accumulate usage for the run-level token budget (every LLM call).

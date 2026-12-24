@@ -19,9 +19,13 @@ var (
 	errPromptWithdrawn = errors.New("the turn ended before an answer")
 )
 
+// endTurnKey is the context key for what cancels the turn a context belongs to.
+type endTurnKey struct{}
+
 // ask gives show the terminal to itself: the session's other output waits, and
 // so do other prompts. show writes to w and must give up when ctx ends. What it
-// collected counts only if ask returns nil. Ctrl+C ends the turn.
+// collected counts only if ask returns nil. Ctrl+C ends the turn
+// that ctx belongs to.
 func (a *Agent) ask(ctx context.Context, show func(ctx context.Context, w io.Writer) error) error {
 	asking, w := ctx, a.OutWriter()
 	wanted := func() bool { return ctx.Err() == nil }
@@ -38,8 +42,8 @@ func (a *Agent) ask(ctx context.Context, show func(ctx context.Context, w io.Wri
 		return errPromptWithdrawn
 	}
 	if errors.Is(err, promptui.ErrInterrupt) {
-		if end := a.endTurn.Load(); end != nil {
-			(*end)(errCancelledAtPrompt)
+		if end, ok := ctx.Value(endTurnKey{}).(context.CancelCauseFunc); ok {
+			end(errCancelledAtPrompt)
 		}
 	}
 	return err

@@ -80,28 +80,37 @@ func TestCtrlCAtAQuestionEndsTheTurn(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			srv := &responsesServer{steps: []responsesStep{{Text: "done"}}}
-			var turnEnded bool
-			dir := t.TempDir()
-			a := newDirectedAgent(t, srv, dir, &scriptedDirector{})
-			a.codexBackend.(*scriptedDirector).script = func(callFunc) {
-				_ = a.ask(context.Background(), func(context.Context, io.Writer) error { return tc.err })
-				turnEnded = a.endTurn.Load() != nil
+			director := &scriptedDirector{}
+			a := newDirectedAgent(t, srv, t.TempDir(), director)
+			a.interactive = true
+			a.settings.Codex.SandboxMode = sandboxReadOnly // so that a grant needs a yes
+			a.confirm = func(context.Context, io.Writer, string) (bool, error) { return tc.err == nil, tc.err }
+			director.script = func(call callFunc) {
+				call("Task", task("write", message.ToolArgumentValues{"write_paths": []any{"a.txt"}}))
 			}
 			resp, err := a.Invoke(t.Context(), "go", "code")
-			if !turnEnded {
-				t.Error("no turn to end while one was running")
-			}
 			if got := errors.Is(err, errCancelledAtPrompt); got != tc.ends || (resp == nil) != tc.ends {
 				t.Errorf("Invoke = %v, %v; want the turn cancelled = %v", resp, err, tc.ends)
-			}
-			if a.endTurn.Load() != nil {
-				t.Error("a finished turn can still be ended")
 			}
 		})
 	}
 }
 
-// The same through klein's own loop, where the question is a tool call.
+// A background agent's question belongs to no turn, so it must not end the one
+// that happens to be running.
+func TestCtrlCEndsOnlyItsOwnTurn(t *testing.T) {
+	t.Parallel()
+	director := &scriptedDirector{}
+	a := newDirectedAgent(t, &responsesServer{}, t.TempDir(), director)
+	director.script = func(callFunc) {
+		_ = a.ask(context.Background(), func(context.Context, io.Writer) error { return promptui.ErrInterrupt })
+	}
+	if _, err := a.Invoke(t.Context(), "go", "code"); err != nil {
+		t.Errorf("the running turn ended: %v", err)
+	}
+}
+
+// Ctrl+C ends the turn in klein's own loop too, where the question is a tool call.
 func TestCtrlCAtAQuestionStopsTheLoop(t *testing.T) {
 	t.Parallel()
 	srv := &responsesServer{steps: []responsesStep{

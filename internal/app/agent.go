@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	pkgErrors "github.com/pkg/errors"
@@ -117,9 +116,7 @@ type Agent struct {
 	worker *worker
 	// confirm asks the user a yes/no question; confirmMu keeps two worker runs
 	// from asking at once.
-	confirm func(ctx context.Context, w io.Writer, question string) (bool, error)
-	// endTurn cancels the turn under way, for a prompt answered with Ctrl+C.
-	endTurn   atomic.Pointer[context.CancelCauseFunc]
+	confirm   func(ctx context.Context, w io.Writer, question string) (bool, error)
 	confirmMu sync.Mutex
 	// turnCtx is the running whole-agent backend turn; see beginTurn.
 	turnCtx context.Context //nolint:containedctx // the turn's lifetime is exactly what is being shared
@@ -1114,8 +1111,7 @@ func (a *Agent) wireToolsAndBackend(
 func (a *Agent) Invoke(ctx context.Context, userInput string, skillName string, images ...string) (message.Message, error) {
 	ctx, endTurn := context.WithCancelCause(ctx)
 	defer endTurn(nil)
-	a.endTurn.Store(&endTurn)
-	defer a.endTurn.CompareAndSwap(&endTurn, nil)
+	ctx = context.WithValue(ctx, endTurnKey{}, endTurn)
 
 	resp, err := a.invoke(ctx, userInput, skillName, images...)
 	if cause := context.Cause(ctx); errors.Is(cause, errCancelledAtPrompt) && !errors.Is(err, errCancelledAtPrompt) {

@@ -242,7 +242,7 @@ func (a *Agent) withinTurn(ctx context.Context) (context.Context, func(), error)
 	if turn == nil || turn.Err() != nil {
 		return nil, nil, errNoTurn
 	}
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancel(context.WithValue(ctx, endTurnKey{}, turn.Value(endTurnKey{})))
 	stop := context.AfterFunc(turn, cancel)
 	return ctx, func() { stop(); cancel() }, nil
 }

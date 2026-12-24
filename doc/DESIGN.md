@@ -592,6 +592,9 @@ read the same list.
 auto_approve_commands = ["gh run list", "gh run view"]
 ```
 
+It trusts the command, not extra access for it: a request that also asks for
+additional permissions or network access always goes to the prompt.
+
 `WithAutoApprove` decorates the `Approver`, so the terminal prompt is untouched
 and the decision is testable without a terminal. An allowlisted request is
 answered before the prompt is ever printed; everything else still asks. Empty (the

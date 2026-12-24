@@ -771,6 +771,8 @@ if toolCall, ok := resp.(*message.ToolCallMessage); ok {
 
 **Approval Modes:**
 - **Interactive**: Prompts user with Yes/Always/No options
+- **Auto-approve** (`--auto-approve`, `/auto-approve on|off|status`, `[agent] auto_approve`): approves routine
+  work for the session; deny rules and `approval = "always"` still apply. See `doc/CONFIGS.md`
 - **Non-Interactive**: Auto-approves with logged notifications in pipe/script mode
 
 **Interactive Mode:**
@@ -781,6 +783,7 @@ The application supports two modes:
 Interactive mode supports built-in slash commands:
 - `/help` - Show available commands and usage information
 - `/clear` - Clear conversation history and start fresh
+- `/auto-approve on|off|status` - Approve routine work without asking, for this session
 - `/quit` or `/exit` - Exit interactive mode gracefully
 
 ## Message State Management

@@ -115,6 +115,18 @@ type ApprovalRequirer interface {
 	RequiresApproval() bool
 }
 
+// MayAutoApproveMCP reports whether a session's auto-approve mode may cover the
+// tools of the named server: one the user configured and enabled, and did not
+// ask to be consulted about every time.
+func MayAutoApproveMCP(servers []MCPServerConfig, name string) bool {
+	for _, s := range servers {
+		if s.Name == name && s.Enabled {
+			return s.Approval != MCPApprovalAlways
+		}
+	}
+	return false
+}
+
 // MCPOAuthConfig configures the OAuth 2.1 authorization-code flow (PKCE, and
 // dynamic client registration when the server offers it) for an HTTP or SSE MCP
 // server.

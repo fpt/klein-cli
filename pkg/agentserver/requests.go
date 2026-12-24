@@ -162,7 +162,7 @@ func (h *toolHandler) MCPServerElicitationRequest(
 	var e elicitation
 	err := json.Unmarshal(p, &e)
 	if err == nil && h.approver != nil && e.asksToCallTool() {
-		if h.approve(ctx, ApprovalRequest{Kind: ApprovalMCPTool, Summary: e.question()}) {
+		if h.approve(ctx, ApprovalRequest{Kind: ApprovalMCPTool, Summary: e.question(), Server: e.ServerName}) {
 			return &protocol.MCPServerElicitationRequestResponse{
 				Action:  protocol.MCPServerElicitationActionAccept,
 				Content: map[string]any{},

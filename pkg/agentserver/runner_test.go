@@ -135,6 +135,7 @@ func runnerOn(t *testing.T, server *fakeServer, grace time.Duration) *Runner {
 		client:             client,
 		cfg:                Config{Dialect: DialectGeneric},
 		started:            map[string]bool{"thread_1": true},
+		sandboxes:          map[string]*threadSandbox{},
 		startGraceOverride: grace,
 	}
 }

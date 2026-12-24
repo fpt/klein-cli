@@ -85,6 +85,14 @@ func getSlashCommands() []SlashCommand {
 			},
 		},
 		{
+			Name:        cmdAutoApprove,
+			Description: "Approve routine work without asking, for this session (on|off|status)",
+			Handler: func(a *Agent) bool {
+				handleAutoApproveCommand(a, "")
+				return false
+			},
+		},
+		{
 			Name:        "quit",
 			Description: "Exit the interactive session",
 			Handler: func(a *Agent) bool {
@@ -123,6 +131,12 @@ func handleSlashCommand(input string, a *Agent) bool {
 	if commandName == cmdMCP {
 		_, args := SplitSlashCommand(input)
 		handleMCPCommand(a, args)
+		return false
+	}
+
+	if commandName == cmdAutoApprove {
+		_, args := SplitSlashCommand(input)
+		handleAutoApproveCommand(a, args)
 		return false
 	}
 
@@ -297,7 +311,7 @@ func StartInteractiveMode(ctx context.Context, a *Agent, skillName string) {
 	defer fmt.Print("\x1b[?2004l")
 
 	rlCfg := &readline.Config{
-		Prompt:                 "> ",
+		Prompt:                 a.inputPrompt(),
 		HistoryFile:            "",
 		AutoComplete:           createAutoCompleter(a),
 		InterruptPrompt:        "^C",
@@ -370,6 +384,10 @@ func StartInteractiveMode(ctx context.Context, a *Agent, skillName string) {
 	fmt.Println("⌨️ Arrow keys to navigate; Tab for completion; Ctrl+R searches this session's input.")
 	fmt.Println(strings.Repeat("=", 60))
 
+	if a.autoApprove.On() {
+		a.describeAutoApprove(os.Stdout)
+	}
+
 	// On a fresh session inject project context, then offer to import Claude
 	// Code history — but only on a clean start: once the project has klein
 	// sessions of its own, --continue is how to get history back.
@@ -402,6 +420,7 @@ func StartInteractiveMode(ctx context.Context, a *Agent, skillName string) {
 			fmt.Printf("%s\n", line)
 		}
 
+		rl.SetPrompt(a.inputPrompt())
 		line, err := rl.Readline()
 		if err == readline.ErrInterrupt {
 			if len(line) == 0 {

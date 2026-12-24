@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -68,7 +69,8 @@ type Agent struct {
 	// connection having dropped. It sits with the other bools, rather than
 	// beside the field it qualifies, so it packs into their word.
 	codexThreadIsOurs    bool
-	cannotDelegate       bool                // the backend was not given Task (see domain.SharedBackend)
+	cannotDelegate       bool // the backend was not given Task (see domain.SharedBackend)
+	autoApprove          *permission.AutoApprove
 	interactive          bool                // someone is at the terminal to answer a question
 	skipContext          bool                // --no-context: inherit no AGENTS.md, .claude history, or .klein memory
 	sessionRules         *permission.RuleSet // in-memory allow/deny rules created during this session
@@ -647,6 +649,10 @@ type AgentOptions struct {
 	// skill.LoadRolesAndSkills.
 	SkillDirs []string
 
+	// AutoApprove is the session's auto-approve switch, shared with the backend.
+	// nil starts one that is off.
+	AutoApprove *permission.AutoApprove
+
 	SkipSessionRestore bool
 	IsInteractiveMode  bool
 
@@ -1057,6 +1063,7 @@ func NewAgentWithOptions(ctx context.Context, opts AgentOptions) (*Agent, func()
 		skipContext:        opts.SkipContext,
 		worker:             subWorker,
 		interactive:        isInteractiveMode,
+		autoApprove:        cmp.Or(opts.AutoApprove, permission.NewAutoApprove(false)),
 		confirm:            confirmOnTerminal,
 	}
 
@@ -1398,9 +1405,11 @@ func (a *Agent) handleApprovalWorkflow(ctx context.Context, reactClient domain.R
 	writer := a.OutWriter()
 
 	var toolName, arg string
+	var args message.ToolArgumentValues
 	if pending, ok := reactClient.GetPendingToolCall().(*message.ToolCallMessage); ok {
 		toolName = string(pending.ToolName())
-		arg = extractPermissionArg(toolName, pending.ToolArguments())
+		args = pending.ToolArguments()
+		arg = extractPermissionArg(toolName, args)
 	}
 
 	// 1. Session rules (in-memory, highest priority).
@@ -1429,7 +1438,13 @@ func (a *Agent) handleApprovalWorkflow(ctx context.Context, reactClient domain.R
 		}
 	}
 
-	// 3. Non-interactive stdin (pipe / script): auto-approve.
+	// 3. The session's auto-approve mode.
+	if a.autoApproves(toolName, args) {
+		fmt.Fprintf(writer, "Proceeding (auto-approve)...\n\n")
+		return reactClient.Resume(ctx)
+	}
+
+	// 4. Non-interactive stdin (pipe / script): auto-approve.
 	stat, err := os.Stdin.Stat()
 	if err != nil || (stat.Mode()&os.ModeCharDevice) == 0 {
 		fmt.Fprintf(writer, "\n%s\n", describePendingToolCall(toolName, arg))
@@ -1437,7 +1452,7 @@ func (a *Agent) handleApprovalWorkflow(ctx context.Context, reactClient domain.R
 		return reactClient.Resume(ctx)
 	}
 
-	// 4. Interactive dialog.
+	// 5. Interactive dialog.
 	items := []string{choiceYes, choiceAlways, choiceNo}
 
 	prompt := promptui.Select{

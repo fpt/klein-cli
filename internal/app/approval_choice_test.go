@@ -17,6 +17,7 @@ import (
 // runs the call unless it was cancelled first.
 type pendingCall struct {
 	domain.ReAct
+	call               message.Message
 	cancelled, resumed bool
 }
 

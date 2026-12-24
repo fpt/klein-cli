@@ -551,6 +551,11 @@ type AgentSettings struct {
 	// read back. Counted in runes, so CJK text gets the same budget as ASCII.
 	// 0 selects tool.DefaultMaxToolResultRunes.
 	MaxToolResultRunes int `toml:"max_tool_result_runes,omitempty"`
+
+	// AutoApprove starts sessions with auto-approve on. It counts only in the
+	// user's own settings or a file named with --settings: a project must not be
+	// able to turn it on (see LoadSettings).
+	AutoApprove bool `toml:"auto_approve,omitempty"`
 }
 
 // CodexSettings configures the codex app-server backend. Model and effort are
@@ -819,6 +824,12 @@ func LoadSettings(configPath string) (*Settings, error) {
 	// overwrite the file with defaults.
 	if err := settings.Load(); err != nil {
 		return nil, fmt.Errorf("invalid settings file %s: %w", path, err)
+	}
+	// Found in the working directory rather than named by the user.
+	if configPath == "" && !filepath.IsAbs(path) && settings.Agent.AutoApprove {
+		settings.Agent.AutoApprove = false
+		fmt.Fprintf(os.Stderr, "Ignoring agent.auto_approve in %s: a project cannot turn it on. "+
+			"Use --auto-approve, or set it in ~/.klein/settings.toml.\n", path)
 	}
 
 	return settings, nil

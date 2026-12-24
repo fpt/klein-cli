@@ -15,6 +15,7 @@ import (
 	"github.com/fpt/klein-cli/internal/gateway"
 	"github.com/fpt/klein-cli/internal/infra"
 	"github.com/fpt/klein-cli/internal/mcp"
+	"github.com/fpt/klein-cli/internal/permission"
 	"github.com/fpt/klein-cli/internal/tool"
 	"github.com/fpt/klein-cli/pkg/agent/domain"
 	"github.com/fpt/klein-cli/pkg/agentserver"
@@ -252,7 +253,9 @@ func runClawREPL(args []string) int {
 
 	// Codex backend for the interactive claw REPL — prompts for on-request approvals.
 	// agentbackend.Select returns nil for backends that need no external process, leaving the ReAct loop in place.
+	autoApprove := permission.NewAutoApprove(settings.Agent.AutoApprove)
 	backendOpts := agentbackend.RunnerOptions{
+		AutoApprove:    autoApprove,
 		ApprovalPolicy: agentserver.ApprovalOnRequest,
 		Approver: agentbackend.WithAutoApprove(
 			settings.AutoApproveCommands, logger, newTerminalApprover(settings.LLM.Backend, out)),
@@ -266,6 +269,7 @@ func runClawREPL(args []string) int {
 		Out:               out,
 		FsRepo:            fsRepo,
 		IsInteractiveMode: true,
+		AutoApprove:       autoApprove,
 		LLMClient:         llmClient,
 		AgentBackend:      agentbackend.Select(settings, logger, backendOpts),
 	})

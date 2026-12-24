@@ -186,7 +186,8 @@ const (
 // Commands carries the shell commands the request would run, with the backend's
 // shell wrapper already stripped — the app-server parses `/bin/zsh -lc 'gh
 // --version'` down to `gh --version`, so nothing downstream has to. It is empty
-// for anything but a command, and for a command the backend did not parse.
+// for anything but a command, for a command the backend did not parse, and for one
+// that asks for more than to run: additional permissions or network access.
 // An approver that matches on command text must treat that emptiness as "unknown",
 // never as "nothing to check": the two look identical and mean opposite things.
 type ApprovalRequest struct {

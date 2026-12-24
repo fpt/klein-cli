@@ -106,6 +106,11 @@ func (h *toolHandler) ItemCommandExecutionRequestApproval(
 		Summary:  summary,
 		Commands: commandActionCommands(p.CommandActions),
 	}
+	// Trusting a command is not trusting it with more access than usual, so an
+	// allowlist gets nothing to match against.
+	if p.AdditionalPermissions != nil || p.NetworkApprovalContext != nil {
+		req.Commands = nil
+	}
 	// writeStdin asks to send input to a terminal that is already running. The
 	// command and its actions name that terminal's process, not the input — which
 	// the request does not carry at all. Passing the actions on would let an

@@ -185,3 +185,32 @@ func TestMCPToolQuestionCannotBeForged(t *testing.T) {
 		}
 	}
 }
+
+// An allowlist matches on Commands, so a command that would also be given more
+// access than usual must not carry any.
+func TestCommandAskingForMoreAccessWithholdsCommands(t *testing.T) {
+	t.Parallel()
+	const request = `{"threadId":"t","turnId":"u","itemId":"i","startedAtMs":0,"command":"make",` +
+		`"commandActions":[{"type":"unknown","command":"make"}]%s}`
+	for extra, listed := range map[string]bool{
+		``:                              true,
+		`,"additionalPermissions":null`: true,
+		`,"additionalPermissions":{"fileSystem":{"write":["/etc"]}}`: false,
+		`,"networkApprovalContext":{"host":"example.com"}`:           false,
+	} {
+		var seen ApprovalRequest
+		got := reply(t, &toolHandler{approver: stubApprover{seen: &seen}},
+			"item/commandExecution/requestApproval", fmt.Sprintf(request, extra))
+		if (len(seen.Commands) == 1) != listed || !strings.Contains(seen.Summary, "make") {
+			t.Errorf("with %q the approver saw %+v", extra, seen)
+		}
+		if !strings.Contains(got, `"decline"`) {
+			t.Errorf("with %q and a no: replied %s", extra, got)
+		}
+		// With nobody to ask it is granted, as every command is.
+		if got := reply(t, &toolHandler{}, "item/commandExecution/requestApproval",
+			fmt.Sprintf(request, extra)); !strings.Contains(got, `"accept"`) {
+			t.Errorf("with %q, headless: replied %s", extra, got)
+		}
+	}
+}

@@ -95,11 +95,11 @@ func relativePattern(pattern, base string) (string, error) {
 }
 
 func ripgrepFiles(ctx context.Context, base, pattern string) ([]string, error) {
-	text, err := runSearchIn(ctx, base, "rg", "--files", "--hidden", "--glob", pattern, "--glob", "!"+gitDir)
+	text, err := runSearchIn(ctx, base, "rg", "--files", "--null", "--hidden", "--glob", pattern, "--glob", "!"+gitDir)
 	if err != nil {
 		return nil, err
 	}
-	return strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' }), nil
+	return strings.FieldsFunc(text, func(r rune) bool { return r == 0 }), nil
 }
 
 // walkFiles is ripgrepFiles without ripgrep. It knows nothing of .gitignore.

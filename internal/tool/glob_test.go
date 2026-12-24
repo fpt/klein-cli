@@ -15,6 +15,7 @@ var globTree = []string{
 	".git/config", ".git/hooks/x.rs", ".github/workflows/ci.yml", ".env.example", "Cargo.toml", "main.rs",
 	"src/main.rs", "src/vm/vm.rs", "src/vm/mod.rs", "src/a[1].rs", "src/研究.md", "src/Cargo.toml",
 	"target/debug/out.rs", "doc/src/notes.rs", "web/app.ts", "web/app.tsx", "web/app.css",
+	"odd/new\nline",
 }
 
 // Every pattern has to mean the same whichever way the files are listed.
@@ -58,6 +59,7 @@ func TestGlob(t *testing.T) { //nolint:paralleltest // t.Setenv
 		{`src/a\[1\].rs`, "", "src/a[1].rs"},
 		{"研*.md", "", "src/研究.md"},
 		{"src", "", ""},
+		{"odd/new?line", "", "odd/new\nline"},
 		{real + "/src/*.md", "", "src/研究.md"},
 		{real + "/*.toml", "", "Cargo.toml"},
 

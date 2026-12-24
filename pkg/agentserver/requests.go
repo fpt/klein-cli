@@ -116,20 +116,25 @@ func (e elicitation) asksToCallTool() bool {
 		len(e.RequestedSchema.Properties) == 0
 }
 
-// maxShownArgument is how much of one argument a question shows, in characters.
-const maxShownArgument = 500
+// maxShown is how much of one part of a question is shown, in characters.
+const maxShown = 500
 
-// visible escapes what does not print, such as a line break, a terminal escape or
-// a change of writing direction. All of a question comes from the model or the
-// MCP server, and none of it may pass for another part of the prompt.
-func visible(s string) string {
+// shown cuts a part of a question to length and escapes what does not print,
+// such as a line break, a terminal escape or a change of writing direction. All
+// of a question comes from the model or the MCP server, and none of it may pass
+// for another part of the prompt or push it off the screen.
+func shown(s string) string {
+	runes := []rune(s)
 	var b strings.Builder
-	for _, r := range s {
+	for _, r := range runes[:min(len(runes), maxShown)] {
 		if strconv.IsPrint(r) {
 			b.WriteRune(r)
 		} else {
 			b.WriteString(strings.Trim(strconv.QuoteRune(r), "'"))
 		}
+	}
+	if more := len(runes) - maxShown; more > 0 {
+		fmt.Fprintf(&b, "… (%d more characters)", more)
 	}
 	return b.String()
 }
@@ -137,13 +142,9 @@ func visible(s string) string {
 // question describes the call, one argument to a line.
 func (e elicitation) question() string {
 	var b strings.Builder
-	b.WriteString(visible(e.Message) + "  (" + visible(e.ServerName) + ")")
+	b.WriteString(shown(e.Message) + "  (" + shown(e.ServerName) + ")")
 	for _, name := range slices.Sorted(maps.Keys(e.Meta.ToolParams)) {
-		value := []rune(string(e.Meta.ToolParams[name]))
-		b.WriteString("\n      " + visible(name) + ": " + visible(string(value[:min(len(value), maxShownArgument)])))
-		if more := len(value) - maxShownArgument; more > 0 {
-			fmt.Fprintf(&b, "… (%d more characters)", more)
-		}
+		b.WriteString("\n      " + shown(name) + ": " + shown(string(e.Meta.ToolParams[name])))
 	}
 	return b.String()
 }

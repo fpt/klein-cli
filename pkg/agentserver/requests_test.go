@@ -160,9 +160,11 @@ func TestMCPToolQuestionSaysWhatItLeavesOut(t *testing.T) {
 	t.Parallel()
 	var seen ApprovalRequest
 	reply(t, &toolHandler{approver: stubApprover{seen: &seen}}, "mcpServer/elicitation/request",
-		strings.Replace(mcpToolParams, "Fix", strings.Repeat("研", 600), 1))
-	if !strings.Contains(seen.Summary, "研… (102 more characters)") {
-		t.Errorf("question: %s", seen.Summary)
+		strings.NewReplacer("Fix", strings.Repeat("研", 600), "request?", strings.Repeat("z", 600)).Replace(mcpToolParams))
+	for _, want := range []string{"研… (102 more characters)", "z… ("} {
+		if !strings.Contains(seen.Summary, want) {
+			t.Errorf("no %q in question: %s", want, seen.Summary)
+		}
 	}
 }
 

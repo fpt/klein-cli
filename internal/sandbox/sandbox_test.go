@@ -67,7 +67,7 @@ func TestSandbox_ReadsWorkAndWritesOnlyScratch(t *testing.T) {
 
 func TestSandbox_HidesOtherFiles(t *testing.T) {
 	home := t.TempDir()
-	for path, text := range map[string]string{".ssh/id": "private-key", ".cargo/credentials.toml": "token", "go/pkg/m": "module"} {
+	for path, text := range map[string]string{".ssh/id": "private-key", ".cargo/credentials.toml": "token", "go/pkg/mod/m": "module"} {
 		p := filepath.Join(home, path)
 		if err := os.MkdirAll(filepath.Dir(p), dirPerm); err != nil {
 			t.Fatal(err)
@@ -78,10 +78,14 @@ func TestSandbox_HidesOtherFiles(t *testing.T) {
 	}
 	t.Setenv("HOME", home)
 	s, _, _, outside := newTest(t)
-	if out, err := s.Run(context.Background(), "cat "+home+"/go/pkg/m"); err != nil || string(out) != "module" {
+	if out, err := s.Run(context.Background(), "cat "+home+"/go/pkg/mod/m"); err != nil || string(out) != "module" {
 		t.Errorf("a toolchain directory is not readable: %v %s", err, out)
 	}
-	for _, path := range []string{outside + "/f", home + "/.ssh/id", home + "/.cargo/credentials.toml"} {
+	if out, err := s.Run(context.Background(), "cat ~/go/pkg/mod/m && ! touch ~/go/pkg/mod/new"); err != nil ||
+		!strings.HasPrefix(string(out), "module") {
+		t.Errorf("a package's source is not readable, or writable, through ~: %v %s", err, out)
+	}
+	for _, path := range []string{outside + "/f", "~/.ssh/id", "~/.cargo/credentials.toml", home + "/.ssh/id", home + "/.cargo/credentials.toml"} {
 		if out, err := s.Run(context.Background(), "cat "+path); err == nil {
 			t.Errorf("read %s: %s", path, out)
 		}

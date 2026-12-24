@@ -58,6 +58,9 @@ func New(ctx context.Context, workingDir, scratch string, readable ...string) (*
 			return nil, fmt.Errorf("preparing the sandbox: %w", err)
 		}
 	}
+	if err := linkPackageSources(home, filepath.Join(s.scratch, "home")); err != nil {
+		return nil, fmt.Errorf("preparing the sandbox: %w", err)
+	}
 	ctx, cancel := context.WithTimeout(ctx, probeTime)
 	defer cancel()
 	if out, err := s.Run(ctx, "true"); err != nil {
@@ -108,6 +111,40 @@ func (b *cappedBuffer) Bytes() []byte {
 		return append(b.buf.Bytes(), "\n[output cut at 1 MB]"...)
 	}
 	return b.buf.Bytes()
+}
+
+// packageSources are the directories below home where package managers unpack
+// the source of dependencies.
+var packageSources = []string{".cargo/registry", ".cargo/git", ".rustup/toolchains", "go/pkg/mod"}
+
+// PackageSources returns the directories holding the source of the user's
+// dependencies. A command in the sandbox may read them, so tools that read files
+// for the same model can too.
+func PackageSources(home string) []string {
+	dirs := make([]string, len(packageSources))
+	for i, p := range packageSources {
+		dirs[i] = filepath.Join(home, p)
+	}
+	return dirs
+}
+
+// linkPackageSources makes ~ lead to the package sources inside the sandbox too,
+// where HOME is a scratch directory. It must run before any command does, since
+// a command could leave links there for it to follow.
+func linkPackageSources(home, sandboxHome string) error {
+	for i, target := range PackageSources(home) {
+		if _, err := os.Stat(target); err != nil {
+			continue
+		}
+		link := filepath.Join(sandboxHome, packageSources[i])
+		if err := os.MkdirAll(filepath.Dir(link), dirPerm); err != nil {
+			return err //nolint:wrapcheck // wrapped by the caller
+		}
+		if err := os.Symlink(resolve(target), link); err != nil && !errors.Is(err, os.ErrExist) {
+			return err //nolint:wrapcheck // wrapped by the caller
+		}
+	}
+	return nil
 }
 
 // toolchains lists what below home a build needs to read. They are named one by

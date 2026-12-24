@@ -26,8 +26,9 @@ type FileSystemToolManager struct {
 	fsRepo repository.FilesystemRepository // Injected filesystem repository
 
 	// Access control
-	allowedDirectories []string // Directories where file operations are allowed
-	blacklistedFiles   []string // Files that cannot be read (to prevent secret leaks)
+	allowedDirectories  []string // Directories where file operations are allowed
+	readOnlyDirectories []string // Directories that may be read but not changed
+	blacklistedFiles    []string // Files that cannot be read (to prevent secret leaks)
 
 	// Working directory context
 	workingDir string // Working directory for resolving relative paths
@@ -54,13 +55,14 @@ func NewFileSystemToolManager(fsRepo repository.FilesystemRepository, config rep
 	allowedDirs := ensureWorkingDirectoryInAllowedList(config.AllowedDirectories, absWorkingDir)
 
 	manager := &FileSystemToolManager{
-		fsRepo:             fsRepo,
-		allowedDirectories: allowedDirs,
-		blacklistedFiles:   config.BlacklistedFiles,
-		workingDir:         absWorkingDir,
-		fileReadTimestamps: make(map[string]time.Time),
-		editFailCounts:     make(map[string]int),
-		tools:              make(map[message.ToolName]message.Tool),
+		fsRepo:              fsRepo,
+		allowedDirectories:  allowedDirs,
+		readOnlyDirectories: config.ReadOnlyDirectories,
+		blacklistedFiles:    config.BlacklistedFiles,
+		workingDir:          absWorkingDir,
+		fileReadTimestamps:  make(map[string]time.Time),
+		editFailCounts:      make(map[string]int),
+		tools:               make(map[message.ToolName]message.Tool),
 	}
 
 	// Register filesystem tools
@@ -219,21 +221,40 @@ func (m *FileSystemToolManager) abs(path string) (string, error) {
 	return filepath.Clean(resolved), nil
 }
 
-// resolvePath resolves a path relative to the working directory
+// resolvePath resolves the path of a file to change. An absolute one has to be in
+// an allowed directory: the working directory, or another such as the memory
+// directory. isPathAllowed enforces the same boundary downstream.
 func (m *FileSystemToolManager) resolvePath(path string) (string, error) {
-	// If path is already absolute, accept it when it falls within ANY allowed
-	// directory (the working dir is always one; others include the memory dir
-	// and ~/.klein/skills). isPathAllowed enforces the same boundary downstream.
-	if filepath.IsAbs(path) {
-		cleaned := filepath.Clean(path)
-		if err := m.isPathAllowed(cleaned); err == nil {
-			return cleaned, nil
-		}
+	return m.resolveWith(path, m.isPathAllowed)
+}
+
+// resolveReadPath is resolvePath for a path that is only read.
+func (m *FileSystemToolManager) resolveReadPath(path string) (string, error) {
+	return m.resolveWith(path, m.isPathReadable)
+}
+
+func (m *FileSystemToolManager) resolveWith(path string, check func(string) error) (string, error) {
+	path = expandHome(path)
+	if !filepath.IsAbs(path) {
+		return m.abs(path)
+	}
+	cleaned := filepath.Clean(path)
+	if err := check(cleaned); err != nil {
 		return "", fmt.Errorf("absolute path %s is outside the allowed directories", path)
 	}
+	return cleaned, nil
+}
 
-	// Resolve relative path against working directory using our own method
-	return m.abs(path)
+// expandHome replaces a leading ~, which models write as they would in a shell.
+func expandHome(path string) string {
+	if path != "~" && !strings.HasPrefix(path, "~/") {
+		return path
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return path
+	}
+	return filepath.Join(home, path[1:])
 }
 
 // isPathAllowed checks if a file path is within allowed directories
@@ -244,6 +265,14 @@ func (m *FileSystemToolManager) isPathAllowed(path string) error {
 		return nil
 	}
 	return errNotInAllowedDirectory
+}
+
+// isPathReadable is isPathAllowed for a path that is only read.
+func (m *FileSystemToolManager) isPathReadable(path string) error {
+	if pathWithinAllowedDirectories(path, m.readOnlyDirectories) {
+		return nil
+	}
+	return m.isPathAllowed(path)
 }
 
 // pathWithinAllowedDirectories reports whether absPath is inside one of
@@ -367,13 +396,13 @@ func (m *FileSystemToolManager) handleReadFile(ctx context.Context, args message
 	}
 
 	// Resolve path relative to working directory
-	path, resolveErr := m.resolvePath(pathParam)
+	path, resolveErr := m.resolveReadPath(pathParam)
 	if resolveErr != nil {
 		return message.NewToolResultError(fmt.Sprintf("failed to resolve path: %v", resolveErr)), nil
 	}
 
 	// Security checks
-	if err := m.isPathAllowed(path); err != nil {
+	if err := m.isPathReadable(path); err != nil {
 		return message.NewToolResultError(err.Error()), nil
 	}
 
@@ -620,11 +649,11 @@ func (m *FileSystemToolManager) handleRead(ctx context.Context, args message.Too
 		return message.NewToolResultError("file_path parameter is required"), nil
 	}
 
-	path, resolveErr := m.resolvePath(pathParam)
+	path, resolveErr := m.resolveReadPath(pathParam)
 	if resolveErr != nil {
 		return message.NewToolResultError(fmt.Sprintf("failed to resolve path: %v", resolveErr)), nil
 	}
-	if err := m.isPathAllowed(path); err != nil {
+	if err := m.isPathReadable(path); err != nil {
 		return message.NewToolResultError(err.Error()), nil
 	}
 	if err := m.isFileBlacklisted(path); err != nil {
@@ -738,11 +767,11 @@ func (m *FileSystemToolManager) handleLS(ctx context.Context, args message.ToolA
 		return message.NewToolResultError("path parameter is required"), nil
 	}
 
-	path, resolveErr := m.resolvePath(pathParam)
+	path, resolveErr := m.resolveReadPath(pathParam)
 	if resolveErr != nil {
 		return message.NewToolResultError(fmt.Sprintf("failed to resolve path: %v", resolveErr)), nil
 	}
-	if err := m.isPathAllowed(path); err != nil {
+	if err := m.isPathReadable(path); err != nil {
 		return message.NewToolResultError(err.Error()), nil
 	}
 

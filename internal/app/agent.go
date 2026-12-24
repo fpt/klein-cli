@@ -23,6 +23,7 @@ import (
 	"github.com/fpt/klein-cli/internal/permission"
 	pluginpkg "github.com/fpt/klein-cli/internal/plugin"
 	"github.com/fpt/klein-cli/internal/repository"
+	"github.com/fpt/klein-cli/internal/sandbox"
 	"github.com/fpt/klein-cli/internal/skill"
 	"github.com/fpt/klein-cli/internal/tool"
 	"github.com/fpt/klein-cli/pkg/agent/domain"
@@ -804,7 +805,8 @@ type agentTools struct {
 }
 
 // agentFileSystemConfig assembles the paths the agent may touch: its working
-// directory, plus the klein-owned directories it has to reach to do its job.
+// directory, plus the klein-owned directories it has to reach to do its job. It
+// may also read the source of installed packages.
 // The list bounds reading and searching as well as writing, so anything left out
 // is invisible to the agent entirely.
 func agentFileSystemConfig(workingDir, memoryDir, toolResultsDir string) repository.FileSystemConfig {
@@ -826,6 +828,9 @@ func agentFileSystemConfig(workingDir, memoryDir, toolResultsDir string) reposit
 		fsConfig.AllowedDirectories = append(fsConfig.AllowedDirectories,
 			filepath.Join(home, ".klein", "skills"),
 			filepath.Join(home, ".klein", "roles"))
+		// The source of a dependency is where its API is, and a model that
+		// cannot open it goes looking on the web instead.
+		fsConfig.ReadOnlyDirectories = sandbox.PackageSources(home)
 	}
 	return fsConfig
 }
@@ -871,7 +876,7 @@ func buildAgentTools(
 			// the memory/tool-results/skills directories added above, which a
 			// search would otherwise be unable to reach now that it is bounded.
 			WorkingDir:         workingDir,
-			AllowedDirectories: fsConfig.AllowedDirectories,
+			AllowedDirectories: slices.Concat(fsConfig.AllowedDirectories, fsConfig.ReadOnlyDirectories),
 		}),
 		tool.NewWebToolManager(), tool.NewMarketToolManager(),
 		tool.NewSkillToolManager(skills, workingDir), askQuestionManager, planToolManager,

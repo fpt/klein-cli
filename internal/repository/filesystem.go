@@ -8,7 +8,9 @@ import (
 // FileSystemConfig holds configuration for the filesystem tool manager
 type FileSystemConfig struct {
 	AllowedDirectories []string `json:"allowed_directories"` // Paths where file operations are allowed
-	BlacklistedFiles   []string `json:"blacklisted_files"`   // Files that cannot be read
+	// ReadOnlyDirectories may be read and searched, and never written.
+	ReadOnlyDirectories []string `json:"read_only_directories,omitempty"`
+	BlacklistedFiles    []string `json:"blacklisted_files"` // Files that cannot be read
 }
 
 // FilesystemRepository abstracts filesystem operations for the filesystem tool manager

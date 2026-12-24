@@ -158,7 +158,7 @@ func (m *SearchToolManager) resolvePath(p string) (string, error) {
 	if p == "" {
 		return m.workingDir, nil
 	}
-	resolved := p
+	resolved := expandHome(p)
 	if !filepath.IsAbs(resolved) {
 		resolved = filepath.Join(m.workingDir, resolved)
 	}

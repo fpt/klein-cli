@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -116,10 +115,10 @@ func (m *SearchToolManager) CallTool(ctx context.Context, name message.ToolName,
 
 func (m *SearchToolManager) register() {
 	// Glob tool: fast file listing by pattern
-	m.RegisterTool("Glob", "Find files by glob pattern (e.g., **/*.go)",
+	m.RegisterTool("Glob", "Find files by glob pattern (e.g., **/*.go, src/**/*.{ts,tsx}). A pattern without a slash matches file names at any depth",
 		[]message.ToolArgument{
 			{Name: argPattern, Description: "Glob pattern to match", Required: true, Type: "string"},
-			{Name: "path", Description: "Base directory (optional)", Required: false, Type: "string"},
+			{Name: "path", Description: "Directory the pattern starts from (default: the working directory)", Required: false, Type: "string"},
 		}, m.handleGlob)
 
 	// Grep tool: ripgrep-style content search
@@ -185,74 +184,6 @@ const (
 	errGrepPatternRequired = "pattern parameter is required: the call was malformed and no search ran. " +
 		"This is not a result of zero matches -- retry with pattern as a top-level argument."
 )
-
-// handleGlob tries rg --files with --glob when available; falls back to find
-func (m *SearchToolManager) handleGlob(ctx context.Context, args message.ToolArgumentValues) (message.ToolResult, error) {
-	pattern, ok := args[argPattern].(string)
-	if !ok {
-		return message.NewToolResultError(errGlobPatternRequired), nil
-	}
-	base := m.workingDir
-	if p, ok := args["path"].(string); ok && p != "" {
-		rp, err := m.resolvePath(p)
-		if err != nil {
-			return message.NewToolResultError(fmt.Sprintf("failed to resolve path: %v", err)), nil
-		}
-		base = rp
-	}
-
-	if files, ok := globWithRipgrep(ctx, pattern, base); ok {
-		return message.NewToolResultText(files), nil
-	}
-	return globWithFind(ctx, pattern, base)
-}
-
-// globWithRipgrep lists the files under base matching pattern. ok is false when
-// rg is absent or fails, which is the caller's signal to fall back to find.
-func globWithRipgrep(ctx context.Context, pattern, base string) (string, bool) {
-	if _, err := exec.LookPath("rg"); err != nil {
-		return "", false
-	}
-	cmd := exec.CommandContext(ctx, "rg", "--files", "--glob", pattern)
-	cmd.Dir = base
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return "", false
-	}
-
-	files := strings.Split(strings.TrimSpace(string(out)), "\n")
-	// Portable: alphabetic sort
-	sort.Strings(files)
-	var b strings.Builder
-	for _, f := range files {
-		if f == "" {
-			continue
-		}
-		b.WriteString(f)
-		b.WriteString("\n")
-	}
-	return strings.TrimSuffix(b.String(), "\n"), true
-}
-
-// globWithFind is the portable fallback: find by -name when the pattern has a
-// basename. Best-effort — it does not match ** semantics fully.
-func globWithFind(ctx context.Context, pattern, base string) (message.ToolResult, error) {
-	findArgs := []string{"-type", "f"}
-	if strings.Contains(pattern, "/") {
-		// find supports -name on basename; use -name with last segment
-		segs := strings.Split(pattern, "/")
-		findArgs = append(findArgs, "-name", segs[len(segs)-1])
-	} else {
-		findArgs = append(findArgs, "-name", pattern)
-	}
-	findCallArgs := append([]string{base}, findArgs...)
-	cmd := exec.CommandContext(ctx, "find", findCallArgs...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return message.NewToolResultError(fmt.Sprintf("find failed: %v\nOutput: %s", err, string(out))), nil
-	}
-	return message.NewToolResultText(strings.TrimSpace(string(out))), nil
-}
 
 // handleGrep executes ripgrep when available; falls back to grep
 func (m *SearchToolManager) handleGrep(ctx context.Context, args message.ToolArgumentValues) (message.ToolResult, error) {
@@ -406,7 +337,14 @@ func runGrep(ctx context.Context, req grepRequest) (message.ToolResult, error) {
 // that printed matches is treated as an answer, which is what rg does with the
 // same unreadable file — it warns on stderr and exits 0.
 func runSearch(ctx context.Context, name string, cmdArgs ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, name, cmdArgs...).Output()
+	return runSearchIn(ctx, "", name, cmdArgs...)
+}
+
+// runSearchIn is runSearch from within dir.
+func runSearchIn(ctx context.Context, dir, name string, cmdArgs ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, name, cmdArgs...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
 	if err == nil {
 		return string(out), nil
 	}

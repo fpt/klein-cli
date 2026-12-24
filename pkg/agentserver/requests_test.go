@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -162,5 +163,23 @@ func TestMCPToolQuestionSaysWhatItLeavesOut(t *testing.T) {
 		strings.Replace(mcpToolParams, "Fix", strings.Repeat("研", 600), 1))
 	if !strings.Contains(seen.Summary, "研… (102 more characters)") {
 		t.Errorf("question: %s", seen.Summary)
+	}
+}
+
+func TestMCPToolQuestionCannotBeForged(t *testing.T) {
+	t.Parallel()
+	const forged = `\n\u001b[2JApprove? \u202e\u009b`
+	var seen ApprovalRequest
+	reply(t, &toolHandler{approver: stubApprover{seen: &seen}}, "mcpServer/elicitation/request",
+		strings.NewReplacer(`"base"`, `"base`+forged+`"`, `"main"`, `"main`+forged+`"`,
+			"request?", "request?"+forged, "codex_apps", "codex_apps"+forged).Replace(mcpToolParams))
+	lines := strings.Split(seen.Summary, "\n")
+	if len(lines) != 4 { // the question and its three arguments
+		t.Errorf("%d lines: %q", len(lines), lines)
+	}
+	for _, line := range lines {
+		if strings.ContainsFunc(line, func(r rune) bool { return !strconv.IsPrint(r) }) {
+			t.Errorf("unprintable: %q", line)
+		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/pmenglund/codex-sdk-go/protocol"
@@ -118,14 +119,28 @@ func (e elicitation) asksToCallTool() bool {
 // maxShownArgument is how much of one argument a question shows, in characters.
 const maxShownArgument = 500
 
-// question describes the call, one argument to a line. Arguments stay JSON, in
-// which a line break or a terminal escape cannot disguise the rest.
+// visible escapes what does not print, such as a line break, a terminal escape or
+// a change of writing direction. All of a question comes from the model or the
+// MCP server, and none of it may pass for another part of the prompt.
+func visible(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if strconv.IsPrint(r) {
+			b.WriteRune(r)
+		} else {
+			b.WriteString(strings.Trim(strconv.QuoteRune(r), "'"))
+		}
+	}
+	return b.String()
+}
+
+// question describes the call, one argument to a line.
 func (e elicitation) question() string {
 	var b strings.Builder
-	b.WriteString(e.Message + "  (" + e.ServerName + ")")
+	b.WriteString(visible(e.Message) + "  (" + visible(e.ServerName) + ")")
 	for _, name := range slices.Sorted(maps.Keys(e.Meta.ToolParams)) {
 		value := []rune(string(e.Meta.ToolParams[name]))
-		b.WriteString("\n      " + name + ": " + string(value[:min(len(value), maxShownArgument)]))
+		b.WriteString("\n      " + visible(name) + ": " + visible(string(value[:min(len(value), maxShownArgument)])))
 		if more := len(value) - maxShownArgument; more > 0 {
 			fmt.Fprintf(&b, "… (%d more characters)", more)
 		}

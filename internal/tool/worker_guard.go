@@ -56,6 +56,18 @@ type mcpOrigin interface {
 	IsReadOnly() bool
 }
 
+// MCPToolNames returns the names of the tools in m that come from MCP servers.
+func MCPToolNames(m domain.ToolManager) []string {
+	var names []string
+	for name, t := range m.GetTools() {
+		if _, ok := t.(mcpOrigin); ok {
+			names = append(names, string(name))
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
 // WorkerGuard is the tool view of a worker: a subagent on another LLM, working
 // for a director that has to permit anything beyond reading.
 //

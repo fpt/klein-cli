@@ -543,7 +543,8 @@ leaves out `Task` (such as `game`) is unaffected.
 
 With a profile set, subagents are **read-only by default**: no `Write`, `Edit` or
 `Bash`, and only MCP tools that declare `readOnlyHint` or are listed in
-`mcp_tools`. The session can permit more for one `Task` call:
+`mcp_tools`. An agent file whose `tools:` list lacks `ToolSearch` gets no MCP
+tools beyond those it names. The session can permit more for one `Task` call:
 
 - `write_paths` lists the files that call may change: a file, or `dir/**`. Deny
   rules in `permissions.json` still win, and `dir/**` never covers `.git`,

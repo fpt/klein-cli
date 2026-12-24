@@ -161,6 +161,10 @@ denies by default:
 - **MCP is stricter here than in the main loop.** There, a tool with no
   annotations runs unasked. For a worker that would be an unguarded way to write
   files, such as a "save model" tool that never declares itself.
+- **An agent's own tool list comes first.** No list can name MCP tools, so one
+  that includes `ToolSearch` (`explore`, `plan`), or that is only a preload
+  (`code`), leaves MCP tools to the guard. Any other `tools:` list is a cap, and
+  so is `--allowed-tools`.
 - **`Bash` needs an OS sandbox because a grant cannot bind it.** `make`, `go run`
   and `npm install` are on the default allowlist and write wherever they like.
   See [Sandboxed commands](#sandboxed-commands).

@@ -134,7 +134,7 @@ const maxWithheldListed = 40
 const workerInstructions = "# Working for a director\n\n" +
 	"Another agent gives you tasks and reads only your final message. This section " +
 	"overrides anything above that conflicts with it.\n\n" +
-	"- You can read, search and fetch. Each task ends with what else you may do. If it needs a " +
+	"- You can read, search and fetch, also with the MCP tools you are given. Each task ends with what else you may do. If it needs a " +
 	"file changed that you may not change, describe that change exactly (file, " +
 	"line, new text) instead of attempting it.\n" +
 	"- Keep the final message short: the answer first, then the evidence as `file:line`. Do " +

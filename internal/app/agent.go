@@ -517,6 +517,9 @@ func (a *Agent) resolveSubagentTools(def *skill.Definition, toolsOverride []stri
 	allowed := toolsOverride
 	if len(allowed) == 0 {
 		allowed = def.EffectiveTools()
+		if a.worker != nil && len(allowed) > 0 && findsTools(def) {
+			allowed = slices.Concat(allowed, tool.MCPToolNames(a.allToolManagers))
+		}
 	}
 	sandbox := a.toolSandbox()
 	if len(sandbox) == 0 {
@@ -527,6 +530,15 @@ func (a *Agent) resolveSubagentTools(def *skill.Definition, toolsOverride []stri
 			"subagent %q: none of its tools are permitted under the active tool sandbox", def.Name)
 	}
 	return allowed, nil
+}
+
+// findsTools reports whether a definition with a tool list is open to MCP tools
+// all the same. No list can name them, since they depend on the user's servers.
+// A preload list never was a cap, and one with ToolSearch asks for more than it
+// names. A worker's guard then decides which of them it gets; a subagent without
+// a guard keeps to its list.
+func findsTools(def *skill.Definition) bool {
+	return len(def.Tools) == 0 || slices.Contains(def.Tools, string(tool.ToolSearchName))
 }
 
 // intersectTools bounds a definition's tool list by a hard override. An empty

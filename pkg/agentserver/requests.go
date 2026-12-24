@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -32,17 +34,6 @@ func requestDetail(label string, value any) string {
 		return "  [" + label + "]"
 	}
 	return "  [" + label + ": " + string(data) + "]"
-}
-
-// elicitationSummary picks out what is worth logging. The variants differ, but
-// all of them carry these two.
-func elicitationSummary(p protocol.MCPServerElicitationRequestParams) (server, message string) {
-	var known struct {
-		ServerName string `json:"serverName"`
-		Message    string `json:"message"`
-	}
-	_ = json.Unmarshal(p, &known) // a log line; what is missing stays blank
-	return known.ServerName, known.Message
 }
 
 // ExecCommandApproval is the older protocol's command approval. The command goes
@@ -101,14 +92,69 @@ func (h *toolHandler) ItemPermissionsRequestApproval(
 	return h.RejectingApprovalHandler.ItemPermissionsRequestApproval(ctx, p) //nolint:wrapcheck // a fixed answer, never an error
 }
 
+// elicitation is what klein reads of an MCP server's request for user input. The
+// variants differ, but all of them carry a server and a message.
+type elicitation struct {
+	ServerName      string `json:"serverName"`
+	Mode            string `json:"mode"`
+	Message         string `json:"message"`
+	RequestedSchema struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	} `json:"requestedSchema"`
+	Meta struct {
+		Kind       string                     `json:"codex_approval_kind"`
+		NeedsInput bool                       `json:"codex_requires_user_input"`
+		ToolParams map[string]json.RawMessage `json:"tool_params"`
+	} `json:"_meta"`
+}
+
+// asksToCallTool reports whether this is codex asking leave to call an MCP tool,
+// which a yes or no answers in full.
+func (e elicitation) asksToCallTool() bool {
+	return e.Mode == "form" && e.Meta.Kind == "mcp_tool_call" && !e.Meta.NeedsInput &&
+		len(e.RequestedSchema.Properties) == 0
+}
+
+// maxShownArgument is how much of one argument a question shows, in characters.
+const maxShownArgument = 500
+
+// question describes the call, one argument to a line. Arguments stay JSON, in
+// which a line break or a terminal escape cannot disguise the rest.
+func (e elicitation) question() string {
+	var b strings.Builder
+	b.WriteString(e.Message + "  (" + e.ServerName + ")")
+	for _, name := range slices.Sorted(maps.Keys(e.Meta.ToolParams)) {
+		value := []rune(string(e.Meta.ToolParams[name]))
+		b.WriteString("\n      " + name + ": " + string(value[:min(len(value), maxShownArgument)]))
+		if more := len(value) - maxShownArgument; more > 0 {
+			fmt.Fprintf(&b, "… (%d more characters)", more)
+		}
+	}
+	return b.String()
+}
+
 // MCPServerElicitationRequest is called when an MCP server the backend runs
-// wants an answer from the user, which is also how codex asks before it calls
-// some MCP tools.
+// wants an answer from the user. It is also how codex asks before it calls some
+// MCP tools, and that much an approver can decide. Accepting is for this call
+// only: codex offers to remember the answer, but nobody was asked about that.
+//
+// Unlike other approvals this one is declined when there is no approver. The
+// call may act on an account elsewhere, outside any sandbox.
 func (h *toolHandler) MCPServerElicitationRequest(
-	_ context.Context, p protocol.MCPServerElicitationRequestParams,
+	ctx context.Context, p protocol.MCPServerElicitationRequestParams,
 ) (*protocol.MCPServerElicitationRequestResponse, error) {
-	server, message := elicitationSummary(p)
-	h.refused("a question from an MCP server", "server", server, "question", message)
+	var e elicitation
+	err := json.Unmarshal(p, &e)
+	if err == nil && h.approver != nil && e.asksToCallTool() {
+		if h.approve(ctx, ApprovalRequest{Kind: ApprovalMCPTool, Summary: e.question()}) {
+			return &protocol.MCPServerElicitationRequestResponse{
+				Action:  protocol.MCPServerElicitationActionAccept,
+				Content: map[string]any{},
+			}, nil
+		}
+	} else {
+		h.refused("a question from an MCP server", "server", e.ServerName, "question", e.Message)
+	}
 	return &protocol.MCPServerElicitationRequestResponse{
 		Action: protocol.MCPServerElicitationActionDecline,
 	}, nil

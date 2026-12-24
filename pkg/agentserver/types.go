@@ -176,6 +176,9 @@ const (
 	ApprovalCommand ApprovalKind = iota
 	// ApprovalFileChange — the backend wants to write to files.
 	ApprovalFileChange
+	// ApprovalMCPTool — the backend wants to call a tool of an MCP server or
+	// app it is connected to itself.
+	ApprovalMCPTool
 )
 
 // ApprovalRequest is one such question.
@@ -183,7 +186,7 @@ const (
 // Commands carries the shell commands the request would run, with the backend's
 // shell wrapper already stripped — the app-server parses `/bin/zsh -lc 'gh
 // --version'` down to `gh --version`, so nothing downstream has to. It is empty
-// for a file change, and empty for a command request the backend did not parse.
+// for anything but a command, and for a command the backend did not parse.
 // An approver that matches on command text must treat that emptiness as "unknown",
 // never as "nothing to check": the two look identical and mean opposite things.
 type ApprovalRequest struct {
@@ -204,7 +207,8 @@ type ApprovalRequest struct {
 // that waits on a human has to learn of that from its own side.
 //
 // A nil Approver accepts everything, which is what a headless caller wants: there
-// is nobody to ask, and the alternative is a turn that blocks forever.
+// is nobody to ask, and the alternative is a turn that blocks forever. The
+// exception is ApprovalMCPTool, which is then declined.
 type Approver interface {
 	Approve(ctx context.Context, req ApprovalRequest) bool
 }

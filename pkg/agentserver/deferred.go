@@ -56,3 +56,16 @@ func (h deferringHandler) ApplyPatchApproval(
 ) (*protocol.ApplyPatchApprovalResponse, error) {
 	return later(h.toolHandler.ApplyPatchApproval, p)
 }
+
+func (h deferringHandler) MCPServerElicitationRequest(
+	_ context.Context, p protocol.MCPServerElicitationRequestParams,
+) (*protocol.MCPServerElicitationRequestResponse, error) {
+	return later(h.toolHandler.MCPServerElicitationRequest, p)
+}
+
+// McpServerElicitationRequest is the SDK's older spelling of the same method.
+func (h deferringHandler) McpServerElicitationRequest(
+	ctx context.Context, p protocol.MCPServerElicitationRequestParams,
+) (*protocol.MCPServerElicitationRequestResponse, error) {
+	return h.MCPServerElicitationRequest(ctx, p)
+}

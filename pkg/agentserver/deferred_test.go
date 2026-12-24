@@ -80,6 +80,7 @@ func TestApprovalsGetThroughWhileToolsRun(t *testing.T) {
 		"item/fileChange/requestApproval":       `{"threadId":"t","turnId":"u","itemId":"i","startedAtMs":0}`,
 		"execCommandApproval":                   execParams,
 		"applyPatchApproval":                    patchParams,
+		"mcpServer/elicitation/request":         mcpToolParams,
 	} {
 		asked := make(askedApprover, 1)
 		b := newBackend(t, &toolHandler{tools: newEndlessTools(), approver: asked})

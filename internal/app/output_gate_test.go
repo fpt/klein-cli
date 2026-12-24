@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"testing"
 
 	"github.com/fpt/klein-cli/internal/console"
@@ -36,12 +37,12 @@ func TestApproveGrantHoldsOutputWhileAsking(t *testing.T) {
 	var screen bytes.Buffer
 	gate := console.NewGate(&screen)
 	a := &Agent{interactive: true, sessionRules: &permission.RuleSet{}, permRules: &permission.RuleSet{}, out: gate}
-	a.confirm = func(context.Context, string) bool {
+	a.confirm = func(context.Context, io.Writer, string) (bool, error) {
 		fmt.Fprint(gate, "another worker")
 		if screen.Len() != 0 {
 			t.Errorf("wrote %q over the question", screen.String())
 		}
-		return true
+		return true, nil
 	}
 	if err := a.approveGrant(context.Background(), "worker-1", workerGrant{bash: true}); err != nil {
 		t.Fatal(err)

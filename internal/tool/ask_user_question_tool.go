@@ -10,8 +10,9 @@ import (
 // UserInputHandler is a function that prompts the user and returns their answer.
 // question is the text to display; options is an optional list of choices.
 // If options is non-empty the handler should present a selection UI.
-// Return an error if input cannot be collected (e.g. non-interactive mode).
-type UserInputHandler func(question string, options []string) (string, error)
+// Return an error if input cannot be collected (e.g. non-interactive mode), also
+// when ctx ends first.
+type UserInputHandler func(ctx context.Context, question string, options []string) (string, error)
 
 // AskUserQuestionToolManager provides the AskUserQuestion tool.
 // The tool pauses the ReAct loop and collects a free-form or multiple-choice
@@ -145,7 +146,7 @@ func (t *askUserQuestionTool) Handler() func(ctx context.Context, args message.T
 				"AskUserQuestion: cannot prompt user in non-interactive mode"), nil
 		}
 
-		answer, err := t.manager.HandleInput(question, options)
+		answer, err := t.manager.HandleInput(ctx, question, options)
 		if err != nil {
 			return message.NewToolResultError(
 				fmt.Sprintf("AskUserQuestion: failed to get user input: %v", err)), nil

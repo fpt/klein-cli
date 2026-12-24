@@ -23,7 +23,7 @@ const (
 //   - approved=false → plan rejected; model should revise
 //
 // In non-interactive mode the handler should auto-approve without clearing.
-type PlanApprovalHandler func(plan string) (approved bool, clearContext bool, err error)
+type PlanApprovalHandler func(ctx context.Context, plan string) (approved bool, clearContext bool, err error)
 
 // PlanToolManager provides EnterPlanMode and ExitPlanMode tools.
 type PlanToolManager struct {
@@ -154,7 +154,7 @@ func (t *exitPlanModeTool) Handler() func(ctx context.Context, args message.Tool
 		}
 
 		if t.manager.approvalHandler != nil {
-			approved, clearCtx, err := t.manager.approvalHandler(plan)
+			approved, clearCtx, err := t.manager.approvalHandler(ctx, plan)
 			if err != nil {
 				return message.NewToolResultError(fmt.Sprintf("ExitPlanMode: approval failed: %v", err)), nil
 			}

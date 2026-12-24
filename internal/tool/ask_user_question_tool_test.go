@@ -22,7 +22,7 @@ func TestAskUserQuestion_NoHandler(t *testing.T) {
 
 func TestAskUserQuestion_FreeFormAnswer(t *testing.T) {
 	m := NewAskUserQuestionToolManager()
-	m.SetHandler(func(question string, options []string) (string, error) {
+	m.SetHandler(func(_ context.Context, question string, options []string) (string, error) {
 		if question != "What is your name?" {
 			t.Errorf("unexpected question: %q", question)
 		}
@@ -48,7 +48,7 @@ func TestAskUserQuestion_FreeFormAnswer(t *testing.T) {
 func TestAskUserQuestion_OptionsPassedThrough(t *testing.T) {
 	m := NewAskUserQuestionToolManager()
 	var gotOptions []string
-	m.SetHandler(func(question string, options []string) (string, error) {
+	m.SetHandler(func(_ context.Context, question string, options []string) (string, error) {
 		gotOptions = options
 		return options[0], nil
 	})
@@ -75,7 +75,7 @@ func TestAskUserQuestion_OptionsPassedThrough(t *testing.T) {
 
 func TestAskUserQuestion_HandlerError(t *testing.T) {
 	m := NewAskUserQuestionToolManager()
-	m.SetHandler(func(question string, options []string) (string, error) {
+	m.SetHandler(func(_ context.Context, question string, options []string) (string, error) {
 		return "", errors.New("cancelled by user")
 	})
 
@@ -91,7 +91,7 @@ func TestAskUserQuestion_HandlerError(t *testing.T) {
 
 func TestAskUserQuestion_MissingQuestion(t *testing.T) {
 	m := NewAskUserQuestionToolManager()
-	m.SetHandler(func(question string, options []string) (string, error) {
+	m.SetHandler(func(_ context.Context, question string, options []string) (string, error) {
 		return "ok", nil
 	})
 

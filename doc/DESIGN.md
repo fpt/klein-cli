@@ -555,10 +555,12 @@ are the only gate.
 With an approver set, nothing is granted without it. `toolHandler` is built on a
 handler that refuses, so a request it does not answer is turned down. The older
 protocol's `execCommandApproval` / `applyPatchApproval` go to the approver like
-their successors. Requests klein has no way to ask about yet (additional
-permissions, MCP elicitation, the model's own questions) are declined with a
-warning on the console. Headless still grants every approval, permissions
-included.
+their successors. So does the MCP elicitation codex sends before it calls some
+tools, recognized by its `codex_approval_kind`; an approval covers that one call.
+Requests klein has no way to ask about yet (additional permissions, other MCP
+elicitation, the model's own questions) are declined with a warning on the
+console. Headless still grants every approval, permissions included, but
+declines all elicitation.
 
 Tool calls and approvals are answered through the SDK's deferred responses
 (`deferringHandler`). Its client reads requests with 4 workers, and with those

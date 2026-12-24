@@ -687,10 +687,14 @@ func newTerminalApprover(backend string, gate *console.Gate) terminalApprover {
 // client hands over a kind and stops there; every surface that asks a human
 // phrases it for that human, and this is the terminal's phrasing.
 func approvalPhrase(kind agentserver.ApprovalKind) string {
-	if kind == agentserver.ApprovalFileChange {
+	switch kind {
+	case agentserver.ApprovalFileChange:
 		return "edit files"
+	case agentserver.ApprovalMCPTool:
+		return "use an MCP tool"
+	default:
+		return "run a command"
 	}
-	return "run a command"
 }
 
 // Approve blocks on the user, until the backend withdraws the request or the turn

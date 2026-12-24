@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -50,7 +51,12 @@ const (
 	execParams        = `{"conversationId":"t","callId":"c","command":["rm","-rf","build"],"cwd":"/w","parsedCmd":[]}`
 	patchParams       = `{"conversationId":"t","callId":"c","fileChanges":{"b.go":{},"a.go":{}},"grantRoot":"/w"}`
 	elicitParams      = `{"threadId":"t","serverName":"cad","mode":"form","message":"Run save?","requestedSchema":{"type":"object","properties":{}}}`
-	questionParams    = `{"threadId":"t","turnId":"u","itemId":"i","questions":[]}`
+	// What codex sends before it calls a tool of a connected app.
+	mcpToolParams = `{"threadId":"t","turnId":"u","serverName":"codex_apps","mode":"form",` +
+		`"message":"Allow GitHub to create a pull request?","requestedSchema":{"type":"object","properties":{}},` +
+		`"_meta":{"codex_approval_kind":"mcp_tool_call","persist":["session","always"],` +
+		`"tool_params":{"title":"Fix","base":"main","body":"one\ntwo"}}}`
+	questionParams = `{"threadId":"t","turnId":"u","itemId":"i","questions":[]}`
 )
 
 func TestEveryApprovalReachesTheApprover(t *testing.T) {
@@ -63,6 +69,8 @@ func TestEveryApprovalReachesTheApprover(t *testing.T) {
 		{"execCommandApproval", execParams, `"approved"`, `"denied"`, ApprovalCommand, []string{"rm -rf build", "/w"}},
 		{"applyPatchApproval", patchParams, `"approved"`, `"denied"`, ApprovalFileChange,
 			[]string{"a.go, b.go", "writes under /w"}},
+		{"mcpServer/elicitation/request", mcpToolParams, `{"action":"accept","content":{}}`, `{"action":"decline"}`,
+			ApprovalMCPTool, []string{"create a pull request?  (codex_apps)", "base: \"main\"\n", `body: "one\ntwo"`}},
 	} {
 		for allow, want := range map[bool]string{true: tc.granted, false: tc.denied} {
 			var seen ApprovalRequest
@@ -89,6 +97,14 @@ func TestRequestsNobodyCanBeAskedAboutAreDeclinedAloud(t *testing.T) {
 	for _, tc := range []struct{ method, params, want, warns string }{
 		{"item/permissions/requestApproval", permissionsParams, `"permissions":{}`, "additional permissions"},
 		{"mcpServer/elicitation/request", elicitParams, `"action":"decline"`, "Run save?"},
+		{"mcpServer/elicitation/request", strings.Replace(mcpToolParams, `"properties":{}`,
+			`"properties":{"why":{"type":"string"}}`, 1), `"action":"decline"`, "pull request?"},
+		{"mcpServer/elicitation/request", strings.Replace(mcpToolParams, `"_meta":{`,
+			`"_meta":{"codex_requires_user_input":true,`, 1), `"action":"decline"`, "pull request?"},
+		{"mcpServer/elicitation/request", strings.Replace(mcpToolParams, `"form"`, `"openai/userVerification"`, 1),
+			`"action":"decline"`, "pull request?"},
+		{"mcpServer/elicitation/request", strings.Replace(mcpToolParams, "mcp_tool_call", "tool_suggestion", 1),
+			`"action":"decline"`, "pull request?"},
 		{"item/tool/requestUserInput", questionParams, `"error"`, "questions for the user"},
 	} {
 		log := &warnings{}
@@ -126,6 +142,46 @@ func TestCommandQuestionShowsWhatElseItGrants(t *testing.T) {
 	for _, part := range []string{"make", "/etc", "example.com"} {
 		if !strings.Contains(seen.Summary, part) {
 			t.Errorf("question %q does not mention %q", seen.Summary, part)
+		}
+	}
+}
+
+// The one approval that is not granted when nobody can be asked.
+func TestHeadlessDeclinesMCPTools(t *testing.T) {
+	t.Parallel()
+	log := &warnings{}
+	got := reply(t, &toolHandler{logger: log}, "mcpServer/elicitation/request", mcpToolParams)
+	if !strings.Contains(got, `"action":"decline"`) || len(log.lines) != 1 {
+		t.Errorf("replied %s, warned %q", got, log.lines)
+	}
+}
+
+func TestMCPToolQuestionSaysWhatItLeavesOut(t *testing.T) {
+	t.Parallel()
+	var seen ApprovalRequest
+	reply(t, &toolHandler{approver: stubApprover{seen: &seen}}, "mcpServer/elicitation/request",
+		strings.NewReplacer("Fix", strings.Repeat("研", 600), "request?", strings.Repeat("z", 600)).Replace(mcpToolParams))
+	for _, want := range []string{"研… (102 more characters)", "z… ("} {
+		if !strings.Contains(seen.Summary, want) {
+			t.Errorf("no %q in question: %s", want, seen.Summary)
+		}
+	}
+}
+
+func TestMCPToolQuestionCannotBeForged(t *testing.T) {
+	t.Parallel()
+	const forged = `\n\u001b[2JApprove? \u202e\u009b`
+	var seen ApprovalRequest
+	reply(t, &toolHandler{approver: stubApprover{seen: &seen}}, "mcpServer/elicitation/request",
+		strings.NewReplacer(`"base"`, `"base`+forged+`"`, `"main"`, `"main`+forged+`"`,
+			"request?", "request?"+forged, "codex_apps", "codex_apps"+forged).Replace(mcpToolParams))
+	lines := strings.Split(seen.Summary, "\n")
+	if len(lines) != 4 { // the question and its three arguments
+		t.Errorf("%d lines: %q", len(lines), lines)
+	}
+	for _, line := range lines {
+		if strings.ContainsFunc(line, func(r rune) bool { return !strconv.IsPrint(r) }) {
+			t.Errorf("unprintable: %q", line)
 		}
 	}
 }

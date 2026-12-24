@@ -50,7 +50,7 @@ func TestExitPlanMode_CallsApprovalHandler_Approved(t *testing.T) {
 	m := tool.NewPlanToolManager(state)
 
 	handlerCalled := false
-	m.SetApprovalHandler(func(plan string) (bool, bool, error) {
+	m.SetApprovalHandler(func(_ context.Context, plan string) (bool, bool, error) {
 		handlerCalled = true
 		return true, false, nil
 	})
@@ -75,7 +75,7 @@ func TestExitPlanMode_CallsApprovalHandler_Rejected(t *testing.T) {
 	state := new(tool.PlanModeState)
 	m := tool.NewPlanToolManager(state)
 
-	m.SetApprovalHandler(func(plan string) (bool, bool, error) {
+	m.SetApprovalHandler(func(_ context.Context, plan string) (bool, bool, error) {
 		return false, false, nil
 	})
 
@@ -98,7 +98,7 @@ func TestExitPlanMode_ClearContext_CalledOnApprove(t *testing.T) {
 
 	clearCalled := false
 	m.SetClearContextHandler(func() { clearCalled = true })
-	m.SetApprovalHandler(func(plan string) (bool, bool, error) {
+	m.SetApprovalHandler(func(_ context.Context, plan string) (bool, bool, error) {
 		return true, true, nil // approved + clear
 	})
 
@@ -121,7 +121,7 @@ func TestExitPlanMode_ClearContext_NotCalledOnApproveWithoutClear(t *testing.T) 
 
 	clearCalled := false
 	m.SetClearContextHandler(func() { clearCalled = true })
-	m.SetApprovalHandler(func(plan string) (bool, bool, error) {
+	m.SetApprovalHandler(func(_ context.Context, plan string) (bool, bool, error) {
 		return true, false, nil // approved, no clear
 	})
 

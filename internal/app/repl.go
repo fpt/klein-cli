@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -10,7 +11,6 @@ import (
 	"github.com/chzyer/readline"
 	"github.com/fpt/klein-cli/internal/claude"
 	"github.com/fpt/klein-cli/internal/console"
-	"github.com/fpt/klein-cli/internal/tool"
 	"github.com/fpt/klein-cli/pkg/agent/domain"
 	"github.com/manifoldco/promptui"
 )
@@ -359,12 +359,9 @@ func StartInteractiveMode(ctx context.Context, a *Agent, skillName string) {
 		modelID = mi.ModelID()
 	}
 
-	// Wire the AskUserQuestion tool with an interactive handler that uses
-	// promptui for selection menus and a simple prompt for free-form input.
-	a.SetInteractiveInputHandler(makeUserInputHandler(a.OutWriter()))
+	a.SetInteractiveInputHandler(a.askQuestion)
 
-	// Wire the plan approval handler for interactive plan mode.
-	a.SetPlanApprovalHandler(makePlanApprovalHandler(a.OutWriter()))
+	a.SetPlanApprovalHandler(a.askPlanApproval)
 
 	// Optional splash screen
 	WriteSplashScreen(os.Stdout, true)
@@ -585,71 +582,49 @@ func showInteractiveHelp() {
 	fmt.Println("🔧 The agent will automatically use tools when needed!")
 }
 
-// makeUserInputHandler returns a UserInputHandler that uses promptui to collect
-// answers from the terminal. When options are provided a selection menu is shown;
-// otherwise a free-form text prompt is displayed.
-func makeUserInputHandler(w io.Writer) func(question string, options []string) (string, error) {
-	return func(question string, options []string) (string, error) {
-		fmt.Fprintf(w, "\n")
-
-		if len(options) > 0 {
-			// Multiple-choice: present a selection menu
-			prompt := promptui.Select{
-				Label: question,
-				Items: options,
-				Templates: &promptui.SelectTemplates{
-					Label:    "{{ . }}",
-					Active:   "> {{ . | cyan }}",
-					Inactive: "  {{ . }}",
-					Selected: "{{ . | bold }}",
-				},
-				Size: len(options),
-			}
-			_, result, err := runSelect(context.Background(), prompt)
-			if err != nil {
-				if err == promptui.ErrInterrupt {
-					return "", fmt.Errorf("cancelled by user")
-				}
-				return "", fmt.Errorf("selection failed: %w", err)
-			}
-			return result, nil
+// askQuestion puts the model's question to the user: a menu when there are
+// options, otherwise a line of text.
+func (a *Agent) askQuestion(ctx context.Context, question string, options []string) (string, error) {
+	var answer string
+	err := a.ask(ctx, func(ctx context.Context, w io.Writer) error {
+		fmt.Fprintln(w)
+		var err error
+		if len(options) == 0 {
+			answer, err = runText(ctx, promptui.Prompt{Label: question})
+			return err
 		}
-
-		// Free-form text input
-		keys, err := console.Stdin().Lease(context.Background())
-		if err != nil {
-			return "", fmt.Errorf("input failed: %w", err)
-		}
-		defer keys.Close()
-		prompt := promptui.Prompt{
+		_, answer, err = runApproval(ctx, promptui.Select{
 			Label: question,
-			Stdin: keys,
-		}
-		result, err := prompt.Run()
-		if err != nil {
-			if err == promptui.ErrInterrupt {
-				return "", fmt.Errorf("cancelled by user")
-			}
-			return "", fmt.Errorf("input failed: %w", err)
-		}
-		return result, nil
+			Items: options,
+			Templates: &promptui.SelectTemplates{
+				Label:    "{{ . }}",
+				Active:   "> {{ . | cyan }}",
+				Inactive: "  {{ . }}",
+				Selected: "{{ . | bold }}",
+			},
+			Size: len(options),
+		})
+		return err
+	})
+	if err != nil {
+		return "", promptError(err)
 	}
+	return answer, nil
 }
 
-// makePlanApprovalHandler returns a PlanApprovalHandler that shows the proposed
-// plan to the user via a promptui selection menu and waits for approval.
-// The returned bool pair is (approved, clearContext).
-func makePlanApprovalHandler(w io.Writer) tool.PlanApprovalHandler {
-	return func(plan string) (bool, bool, error) {
+// askPlanApproval shows the proposed plan and waits for a verdict on it.
+func (a *Agent) askPlanApproval(ctx context.Context, plan string) (approved, clearContext bool, err error) {
+	const (
+		optApproveAndClear = "Approve and clear planning context"
+		optApprove         = "Approve"
+		optReject          = "Reject"
+	)
+	items := []string{optApproveAndClear, optApprove, optReject}
+	var choice string
+	err = a.ask(ctx, func(ctx context.Context, w io.Writer) error {
 		fmt.Fprintf(w, "\nProposed Plan:\n%s\n\n", plan)
-
-		const (
-			optApproveAndClear = "Approve and clear planning context"
-			optApprove         = "Approve"
-			optReject          = "Reject"
-		)
-		items := []string{optApproveAndClear, optApprove, optReject}
-		prompt := promptui.Select{
+		var err error
+		_, choice, err = runApproval(ctx, promptui.Select{
 			Label: "Approve this plan?",
 			Items: items,
 			Templates: &promptui.SelectTemplates{
@@ -659,23 +634,21 @@ func makePlanApprovalHandler(w io.Writer) tool.PlanApprovalHandler {
 				Selected: "{{ . }}",
 			},
 			Size: len(items),
-		}
-		_, result, err := runApproval(context.Background(), prompt)
-		if err != nil {
-			if err == promptui.ErrInterrupt {
-				return false, false, fmt.Errorf("cancelled by user")
-			}
-			return false, false, fmt.Errorf("plan approval failed: %w", err)
-		}
-		switch result {
-		case optApproveAndClear:
-			return true, true, nil
-		case optApprove:
-			return true, false, nil
-		default:
-			return false, false, nil
-		}
+		})
+		return err
+	})
+	if err != nil {
+		return false, false, promptError(err)
 	}
+	return choice == optApproveAndClear || choice == optApprove, choice == optApproveAndClear, nil
+}
+
+// promptError words a prompt's error for the model.
+func promptError(err error) error {
+	if errors.Is(err, promptui.ErrInterrupt) {
+		return errors.New("cancelled by user")
+	}
+	return fmt.Errorf("no answer: %w", err)
 }
 
 // stdinIsInteractive reports whether stdin is a terminal (character device).

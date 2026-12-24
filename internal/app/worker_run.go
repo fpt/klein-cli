@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -298,15 +298,16 @@ func (a *Agent) approveGrant(ctx context.Context, id string, grant workerGrant) 
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("asking about %s: %w", id, err)
 		}
-		if gate := a.outputGate(); gate != nil {
-			asking, release, ok := gate.Hold(ctx)
-			if !ok {
-				return fmt.Errorf("asking about %s: the turn ended", id)
-			}
-			defer release()
-			ctx = asking
+		var yes bool
+		err := a.ask(ctx, func(ctx context.Context, w io.Writer) error {
+			var err error
+			yes, err = a.confirm(ctx, w, fmt.Sprintf("Allow %s to %s?", id, grant))
+			return err
+		})
+		if errors.Is(err, errPromptWithdrawn) {
+			return fmt.Errorf("asking about %s: %w", id, err)
 		}
-		if !a.confirm(ctx, fmt.Sprintf("Allow %s to %s?", id, grant)) {
+		if err != nil || !yes {
 			return errGrantDeclined
 		}
 		return nil
@@ -354,14 +355,13 @@ func (a *Agent) deniedByRules(name string, args ...string) bool {
 }
 
 // confirmOnTerminal asks a yes/no question. Anything but an explicit yes is no.
-func confirmOnTerminal(ctx context.Context, question string) bool {
-	stat, err := os.Stdin.Stat()
-	if err != nil || stat.Mode()&os.ModeCharDevice == 0 {
-		return false
+func confirmOnTerminal(ctx context.Context, w io.Writer, question string) (bool, error) {
+	if !stdinIsInteractive() {
+		return false, nil
 	}
-	fmt.Fprintf(os.Stdout, "\n%s\n", question)
+	fmt.Fprintf(w, "\n%s\n", question)
 	_, answer, err := runApproval(ctx, promptui.Select{Label: "Proceed?", Items: []string{"No", "Yes"}})
-	return err == nil && answer == "Yes"
+	return err == nil && answer == "Yes", err
 }
 
 // noticeUnreviewed tells the user which worker changes a turn left open: they

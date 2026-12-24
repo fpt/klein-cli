@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"io"
 	"strings"
 	"testing"
 
@@ -71,7 +72,7 @@ func TestWorkerRun_MCPToolsByAgent(t *testing.T) {
 			setup := func(a *Agent) {
 				a.allToolManagers = tool.NewCompositeToolManager(a.allToolManagers, newDocsTools())
 				a.definitions[capped.Name] = capped
-				a.confirm = func(context.Context, string) bool { return true }
+				a.confirm = func(context.Context, io.Writer, string) (bool, error) { return true, nil }
 				a.SetAllowedToolsOverride(tc.sandbox)
 			}
 			args := message.ToolArgumentValues{"subagent_type": tc.agent}

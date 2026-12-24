@@ -43,6 +43,9 @@ func (g *Gate) Write(p []byte) (int, error) {
 	return g.w.Write(p) //nolint:wrapcheck // a writer in front of a writer adds nothing to say
 }
 
+// Terminal is the writer behind the gate, for the prompt that holds it.
+func (g *Gate) Terminal() io.Writer { return g.w }
+
 // Hold keeps output back until release is called. Holds are exclusive: a second
 // caller waits, so two prompts never share the screen. ok is false when there is
 // no longer anything to ask about, because ctx or the turn ended while waiting.

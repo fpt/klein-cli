@@ -116,7 +116,7 @@ type Agent struct {
 	worker *worker
 	// confirm asks the user a yes/no question; confirmMu keeps two worker runs
 	// from asking at once.
-	confirm   func(ctx context.Context, question string) bool
+	confirm   func(ctx context.Context, w io.Writer, question string) (bool, error)
 	confirmMu sync.Mutex
 	// turnCtx is the running whole-agent backend turn; see beginTurn.
 	turnCtx context.Context //nolint:containedctx // the turn's lifetime is exactly what is being shared
@@ -1109,6 +1109,18 @@ func (a *Agent) wireToolsAndBackend(
 // Invoke executes a specified skill. Optional images are base64-encoded strings
 // that get attached to the user message for vision-capable models.
 func (a *Agent) Invoke(ctx context.Context, userInput string, skillName string, images ...string) (message.Message, error) {
+	ctx, endTurn := context.WithCancelCause(ctx)
+	defer endTurn(nil)
+	ctx = context.WithValue(ctx, endTurnKey{}, endTurn)
+
+	resp, err := a.invoke(ctx, userInput, skillName, images...)
+	if cause := context.Cause(ctx); errors.Is(cause, errCancelledAtPrompt) && !errors.Is(err, errCancelledAtPrompt) {
+		return nil, errors.Join(cause, err)
+	}
+	return resp, err
+}
+
+func (a *Agent) invoke(ctx context.Context, userInput string, skillName string, images ...string) (message.Message, error) {
 	skillName = strings.ToLower(skillName)
 	activeSkill, exists := a.lookupInvocable(skillName)
 	if !exists {
@@ -1422,8 +1434,6 @@ func (a *Agent) handleApprovalWorkflow(ctx context.Context, reactClient domain.R
 	}
 
 	// 4. Interactive dialog.
-	fmt.Fprintf(writer, "\n%s\n\n", describePendingToolCall(toolName, arg))
-
 	items := []string{choiceYes, choiceAlways, choiceNo}
 
 	prompt := promptui.Select{
@@ -1438,7 +1448,13 @@ func (a *Agent) handleApprovalWorkflow(ctx context.Context, reactClient domain.R
 		Size: len(items),
 	}
 
-	_, choice, err := runApproval(ctx, prompt)
+	var choice string
+	err = a.ask(ctx, func(ctx context.Context, w io.Writer) error {
+		fmt.Fprintf(w, "\n%s\n\n", describePendingToolCall(toolName, arg))
+		var err error
+		_, choice, err = runApproval(ctx, prompt)
+		return err
+	})
 	return a.applyApprovalChoice(ctx, reactClient, toolName, arg, choice, err)
 }
 
@@ -1448,10 +1464,6 @@ const (
 	choiceAlways = "Always (save to project)"
 	choiceNo     = "No"
 )
-
-// errCancelledAtPrompt ends a turn whose approval prompt was left unanswered.
-// The menu reads Ctrl+C as a key, so no signal cancels the turn's context.
-var errCancelledAtPrompt = errors.New("cancelled at the approval prompt")
 
 // applyApprovalChoice carries out the user's answer about the pending call. The
 // call runs only on an explicit yes. promptErr is the prompt's: with it there is

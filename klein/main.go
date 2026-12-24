@@ -18,6 +18,7 @@ import (
 	"github.com/fpt/klein-cli/internal/console"
 	"github.com/fpt/klein-cli/internal/infra"
 	"github.com/fpt/klein-cli/internal/mcp"
+	"github.com/fpt/klein-cli/internal/permission"
 	pluginpkg "github.com/fpt/klein-cli/internal/plugin"
 	"github.com/fpt/klein-cli/internal/skill"
 	"github.com/fpt/klein-cli/internal/tool"
@@ -92,6 +93,13 @@ func resolveStringFlag(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// flagWasSet reports whether the user gave the named flag, whatever its value.
+func flagWasSet(name string) bool {
+	set := false
+	flag.Visit(func(f *flag.Flag) { set = set || f.Name == name })
+	return set
 }
 
 func printUsage() {
@@ -174,6 +182,8 @@ func main() {
 	var sessionsDir = flag.String("sessions-dir", "", "Directory for per-session persistence files (default: <base_dir>/sessions/)")
 	var memoryDir = flag.String("memory-dir", "", "Directory for memory files used by MemorySearch/MemoryGet/MemoryWrite tools (serve mode; defaults to <base_dir>/memory/)")
 	var schedulesFile = flag.String("schedules-file", "", "JSON file backing the ScheduleCreate/List/Delete tools (serve mode; defaults to <base_dir>/schedules.json)")
+	autoApproveFlag := flag.Bool("auto-approve", false,
+		"Approve routine work without asking, for this session (/auto-approve off turns it off again)")
 	var help = flag.Bool("h", false, "Show this help message")
 	var helpLong = flag.Bool("help", false, "Show this help message")
 	noContext := flag.Bool("no-context", false,
@@ -251,6 +261,15 @@ func main() {
 	} else if resolvedModel != "" {
 		settings.LLM.Model = resolvedModel
 	}
+
+	if flagWasSet("auto-approve") {
+		settings.Agent.AutoApprove = *autoApproveFlag
+	}
+	if *serve && *autoApproveFlag {
+		fmt.Fprintln(os.Stderr, "Error: --auto-approve is for a session, not for --serve")
+		os.Exit(1)
+	}
+	autoApprove := permission.NewAutoApprove(settings.Agent.AutoApprove)
 
 	// Apply --effort override last so it wins over backend defaults.
 	if *effort != "" {
@@ -399,6 +418,7 @@ func main() {
 	backendOpts := agentbackend.RunnerOptions{
 		ApprovalPolicy: agentserver.ApprovalNever,
 		ProxiedTools:   proxiedTools,
+		AutoApprove:    autoApprove,
 	}
 	if isInteractiveMode {
 		// auto_approve_commands answers the allowlisted requests before the prompt
@@ -409,6 +429,7 @@ func main() {
 			ApprovalPolicy: agentserver.ApprovalOnRequest,
 			Approver:       approver,
 			ProxiedTools:   proxiedTools,
+			AutoApprove:    autoApprove,
 		}
 	}
 
@@ -426,6 +447,7 @@ func main() {
 		AgentBackend:       agentbackend.Select(settings, logger, backendOpts),
 		SkipContext:        *noContext,
 		SkillDirs:          skillDirs,
+		AutoApprove:        autoApprove,
 	})
 	if err != nil {
 		logger.Error("Failed to create agent", "error", err)

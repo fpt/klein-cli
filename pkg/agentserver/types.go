@@ -190,8 +190,11 @@ const (
 // that asks for more than to run: additional permissions or network access.
 // An approver that matches on command text must treat that emptiness as "unknown",
 // never as "nothing to check": the two look identical and mean opposite things.
+//
+// Server names the MCP server whose tool an ApprovalMCPTool request is about.
 type ApprovalRequest struct {
 	Summary  string
+	Server   string
 	Commands []string
 	Kind     ApprovalKind
 }

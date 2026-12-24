@@ -218,7 +218,7 @@ func TestWithApproval_AsksAboutMutationOnly(t *testing.T) {
 			})
 			inner := &recordingTools{}
 
-			if _, err := withApproval(inner, approver).Call(context.Background(), tc.tool, nil); err != nil {
+			if _, err := withApproval(inner, approver, nil).Call(context.Background(), tc.tool, nil); err != nil {
 				t.Fatalf("Call: %v", err)
 			}
 			if asked != tc.want {
@@ -240,7 +240,7 @@ func TestWithApproval_DeclinedToolDoesNotRun(t *testing.T) {
 	inner := &recordingTools{}
 	declining := recordingApprover(func(agentserver.ApprovalRequest) bool { return false })
 
-	_, err := withApproval(inner, declining).Call(context.Background(), toolBash, map[string]any{
+	_, err := withApproval(inner, declining, nil).Call(context.Background(), toolBash, map[string]any{
 		argCommandKey: "rm -rf /",
 	})
 	if err == nil {
@@ -263,7 +263,7 @@ func TestWithApproval_BashCarriesTheCommandForTheAllowlist(t *testing.T) {
 	approver, prompted, _ := approverFor(t, []string{"go test"})
 	inner := &recordingTools{}
 
-	out, err := withApproval(inner, approver).Call(context.Background(), toolBash, map[string]any{
+	out, err := withApproval(inner, approver, nil).Call(context.Background(), toolBash, map[string]any{
 		argCommandKey: "go test ./...",
 	})
 	if err != nil {
@@ -300,7 +300,7 @@ func TestWithApproval_NilApproverRunsEverything(t *testing.T) {
 	t.Parallel()
 
 	inner := &recordingTools{}
-	wrapped := withApproval(inner, nil)
+	wrapped := withApproval(inner, nil, nil)
 
 	if _, err := wrapped.Call(context.Background(), toolBash, map[string]any{argCommandKey: "ls"}); err != nil {
 		t.Fatalf("headless Call: %v", err)
@@ -319,7 +319,7 @@ func TestWithApproval_TypedNilApproverIsStillHeadless(t *testing.T) {
 	var absent *autoApprover
 	inner := &recordingTools{}
 
-	if _, err := withApproval(inner, absent).Call(context.Background(), toolBash, nil); err != nil {
+	if _, err := withApproval(inner, absent, nil).Call(context.Background(), toolBash, nil); err != nil {
 		t.Fatalf("a typed-nil approver should behave as headless: %v", err)
 	}
 	if len(inner.called) != 1 {
@@ -859,7 +859,7 @@ func TestToolHostKeepsImagesThroughWrappers(t *testing.T) {
 	hosts := map[string]agentserver.DynamicTools{
 		"host":     newToolHost(tm),
 		"split":    newSplitToolHost(tool.NewCompositeToolManager(), tm),
-		"approval": withApproval(newToolHost(tm), recordingApprover(func(agentserver.ApprovalRequest) bool { return true })),
+		"approval": withApproval(newToolHost(tm), recordingApprover(func(agentserver.ApprovalRequest) bool { return true }), nil),
 	}
 	for name, h := range hosts {
 		out, err := agentserver.CallOutput(t.Context(), h, "android_observe", nil)

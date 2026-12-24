@@ -137,17 +137,22 @@ func verifyWorkspaceToolsOffered(address string, tools agentserver.DynamicTools)
 // approver, and neither do klein's native stores (memory, schedules): their
 // names are not in the mutating set, so the wrapper passes them straight
 // through.
-func withApproval(tools agentserver.DynamicTools, approver agentserver.Approver) agentserver.DynamicTools {
+//
+// auto, if not nil, is a switch that can answer for the approver.
+func withApproval(
+	tools agentserver.DynamicTools, approver agentserver.Approver, auto *autoApproval,
+) agentserver.DynamicTools {
 	if isNil(tools) || isNil(approver) {
 		return tools
 	}
-	return approvingTools{inner: tools, approver: approver}
+	return approvingTools{inner: tools, approver: approver, auto: auto}
 }
 
 // approvingTools is the DynamicTools withApproval returns.
 type approvingTools struct {
 	inner    agentserver.DynamicTools
 	approver agentserver.Approver
+	auto     *autoApproval
 }
 
 func (a approvingTools) Specs() []agentserver.ToolSpec { return a.inner.Specs() }
@@ -161,7 +166,7 @@ func (a approvingTools) Call(ctx context.Context, name string, args map[string]a
 // whole, images included.
 func (a approvingTools) CallOutput(ctx context.Context, name string, args map[string]any) (agentserver.ToolOutput, error) {
 	req, needed := approvalFor(name, args)
-	if needed && !a.approver.Approve(ctx, req) {
+	if needed && !a.auto.allowsCall(name, args) && !a.approver.Approve(ctx, req) {
 		// An error, not a refusal to answer: the protocol carries one failure bit
 		// and a message, and this message is one the model should act on by
 		// choosing something else rather than retrying the same call.

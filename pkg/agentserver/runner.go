@@ -94,6 +94,16 @@ type Config struct {
 	ApprovalPolicy string
 	SandboxMode    string
 	Cwd            string
+	// SandboxAccess, if set, is asked at the start of every turn what that turn
+	// may reach beyond the thread's own sandbox. It only ever adds to a
+	// workspace-write sandbox: a read-only one stays read-only.
+	SandboxAccess func() SandboxAccess
+}
+
+// SandboxAccess is access added to a workspace-write sandbox.
+type SandboxAccess struct {
+	WritableRoots []string // absolute paths
+	Network       bool
 }
 
 // Runner wraps a single app-server — a process it spawned, or a connection to
@@ -106,9 +116,11 @@ type Runner struct {
 	// link is the dialed connection when there is one, kept for the single
 	// question stdio never has to ask: has this connection died? nil when the
 	// app-server was spawned.
-	link     *tcpTransport
-	started  map[string]bool
-	dynTools []map[string]any
+	link    *tcpTransport
+	started map[string]bool
+	// sandboxes holds, by thread, the sandbox the server gave it. Guarded by mu.
+	sandboxes map[string]*threadSandbox
+	dynTools  []map[string]any
 
 	// Two locks, because they are held for very different spans.
 	//
@@ -187,9 +199,10 @@ func NewRunner(ctx context.Context, cfg Config) (*Runner, error) {
 	}
 
 	runner := &Runner{
-		cfg:      cfg,
-		dynTools: buildDynamicTools(cfg.Tools, cfg.Dialect),
-		started:  make(map[string]bool),
+		cfg:       cfg,
+		dynTools:  buildDynamicTools(cfg.Tools, cfg.Dialect),
+		started:   make(map[string]bool),
+		sandboxes: make(map[string]*threadSandbox),
 	}
 	if err := runner.connect(ctx); err != nil {
 		return nil, err
@@ -502,6 +515,7 @@ func (r *Runner) ForkThread(
 		Thread struct {
 			ID string `json:"id"`
 		} `json:"thread"`
+		Sandbox map[string]any `json:"sandbox"`
 	}
 	client, err := r.conn()
 	if err != nil {
@@ -514,6 +528,7 @@ func (r *Runner) ForkThread(
 		return "", errors.New("codex thread/fork returned no thread id")
 	}
 	r.started[resp.Thread.ID] = true
+	r.sandboxes[resp.Thread.ID] = &threadSandbox{base: resp.Sandbox}
 	return resp.Thread.ID, nil
 }
 
@@ -565,6 +580,7 @@ func (r *Runner) removeThread(ctx context.Context, method, threadID string) erro
 	// is a refusal that left the thread untouched (a delete of a forked
 	// thread): it is forgotten too, and only ForkThread reaches it again.
 	defer delete(r.started, threadID)
+	defer delete(r.sandboxes, threadID)
 
 	if err := r.ensureConnected(ctx); err != nil {
 		return err
@@ -709,6 +725,7 @@ func (r *Runner) startThread(ctx context.Context, developerInstructions string) 
 		Thread struct {
 			ID string `json:"id"`
 		} `json:"thread"`
+		Sandbox map[string]any `json:"sandbox"`
 	}
 	client, err := r.conn()
 	if err != nil {
@@ -720,6 +737,7 @@ func (r *Runner) startThread(ctx context.Context, developerInstructions string) 
 	if resp.Thread.ID == "" {
 		return "", errors.New("codex thread/start returned no thread id")
 	}
+	r.sandboxes[resp.Thread.ID] = &threadSandbox{base: resp.Sandbox}
 	return resp.Thread.ID, nil
 }
 
@@ -747,7 +765,18 @@ func (r *Runner) runTurn(
 	if r.cfg.Effort != "" {
 		turnParams["effort"] = r.cfg.Effort
 	}
+	sandbox := r.sandboxes[threadID]
+	policy, widened := r.turnSandbox(sandbox)
+	if policy != nil {
+		turnParams["sandboxPolicy"] = policy
+		// A start that fails may still have been applied, so until one succeeds
+		// the thread counts as widened and the next turn states its sandbox.
+		sandbox.widened = true
+	}
 	turnID, err := r.startTurn(ctx, client, threadID, turnParams)
+	if err == nil && policy != nil {
+		sandbox.widened = widened
+	}
 	if err != nil {
 		// A start that was canceled in flight may still have left a turn running,
 		// and startTurn hands back its id when it managed to learn one. An empty

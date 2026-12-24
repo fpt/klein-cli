@@ -281,7 +281,7 @@ func (a *Agent) approveGrant(ctx context.Context, id string, grant workerGrant) 
 	if a.planMode != nil && *a.planMode == tool.PlanModeActive {
 		return errors.New("write_paths, mcp_tools and bash are not available while planning")
 	}
-	ask := a.interactive && !a.grantPreapproved(grant)
+	ask := a.interactive && !a.grantPreapproved(grant) && !a.autoApprovesGrant(grant)
 	// An app-server using klein's own workspace tools is asked about each one, so
 	// it is treated as klein's own loop is.
 	if a.codexBackend != nil && !a.settings.OffersWorkspaceTools() {

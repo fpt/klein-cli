@@ -34,6 +34,7 @@ go run klein/main.go [flags] [prompt]
 | `--no-context` | bool | `false` | Open the session with no inherited context: no `AGENTS.md`/`CLAUDE.md` from the working directory, no Claude Code history import from `.claude`, no project `MEMORY.md` from `~/.klein`. Session restore is separate — that is `--continue`, already off by default |
 | `-f` | string | `""` | File of multi-turn prompts separated by `---` |
 | `-v`, `--verbose` | bool | `false` | Enable debug-level logging |
+| `--auto-approve` | bool | `false` | Approve routine work without asking, for this session. See [Auto-approve](#auto-approve) |
 | `-c`, `--continue` | bool | `false` | Resume this project's most recently used session. Without it, interactive mode starts a **fresh** session (see [§7](#7-user-data-directories)) |
 | `-l`, `--log` | bool | `false` | Print conversation history and exit (implies `--continue` — the history it prints is the session `--continue` would resume) |
 | `--serve` | bool | `false` | Start Connect-gRPC server (for gateway) |
@@ -463,6 +464,7 @@ nearly every turn.
 | `max_iterations` | int | `30` | Max ReAct loop iterations before giving up |
 | `log_level` | string | `"info"` | Log level: `debug`, `info`, `warn`, `error` |
 | `max_tool_result_runes` | int | `16000` | Inline budget for one tool result; longer results are offloaded to a file |
+| `auto_approve` | bool | `false` | Start sessions with [auto-approve](#auto-approve) on. Ignored, with a warning, in a project's `.agents/settings.toml` |
 
 **`max_tool_result_runes`** keeps a single tool result from consuming the whole
 context window. A result over the budget is written to
@@ -777,6 +779,35 @@ tool its server's [`approval`](#mcp--mcp-server-integration) setting marks) requ
 The pattern saved by "Always (save to project)" is inferred from the argument:
 - File tools: first path segment + `/**` (e.g. `src/foo/bar.go` → `src/**`)
 - Bash: first two words + ` *` (e.g. `go build ./...` → `go build *`)
+
+### Auto-approve
+
+With auto-approve on, klein answers routine requests itself. It is off unless you
+turn it on:
+
+- `klein --auto-approve` for one session
+- `/auto-approve on`, `off` or `status` in the REPL, from the next request on
+- `auto_approve = true` under `[agent]` in `~/.klein/settings.toml`, for every
+  session (`--auto-approve=false` turns it off for one)
+
+While it is on, the input prompt reads `[auto-approve] >`.
+
+| Request | With auto-approve on |
+|---------|----------------------|
+| klein's own `Bash`, `Write`, `Edit`, `MultiEdit` | Run. **klein's `Bash` is not sandboxed**, so this covers any command the model chooses |
+| MCP tools | Run, if the server is in your klein settings without `approval = "always"` |
+| What a director permits a worker | Granted, under the same MCP rule. A `read-only` codex still asks before a worker may write |
+| Codex's own commands and edits | Codex's sandbox is opened (below). Anything outside it still asks |
+| Anything a deny rule covers, or might | As with the mode off. With a deny rule for `Bash`, a line that chains commands asks |
+| Questions, plan approval, MCP forms | Always yours to answer |
+
+**Codex.** Codex asks mostly because its sandbox blocks the network and writing to
+`.git`, which `git`, `gh` and package managers need. So the mode adds both to a
+`workspace-write` sandbox, and takes them away again with the first turn after you
+turn it off. Other files stay protected. The cost: any command in the sandbox can
+then send what it can read over the network, and change the repository's git
+configuration and hooks, which run outside the sandbox when you next use git.
+`sandbox_workspace_write.network_access = false` keeps the network closed.
 
 ### File locations (merged in priority order, lowest first)
 

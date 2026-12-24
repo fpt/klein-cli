@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/fpt/klein-cli/internal/config"
+	"github.com/fpt/klein-cli/internal/permission"
 	"github.com/fpt/klein-cli/internal/tool"
 	"github.com/fpt/klein-cli/pkg/agent/domain"
 	"github.com/fpt/klein-cli/pkg/agentserver"
@@ -19,6 +20,8 @@ type RunnerOptions struct {
 	// Approver decides on-request approvals (the repl prompts the user); nil for
 	// headless modes, which auto-accept.
 	Approver agentserver.Approver
+	// AutoApprove is the session's auto-approve switch; nil is always off.
+	AutoApprove *permission.AutoApprove
 	// ApprovalPolicy is the mode default ("never" for headless claw/serve,
 	// "on-request" for the interactive repl). An explicit approval_policy in the
 	// backend's settings block overrides it.
@@ -303,7 +306,8 @@ func NewRunnerFromSettings(
 
 	// Wrapped, not raw: klein now runs tools the backend used to run itself, and
 	// the approval that came with them has to come from somewhere.
-	offeredTools := withApproval(nativeTools, backendApprover(opts.Approver))
+	auto := newAutoApproval(opts, settings, workingDir)
+	offeredTools := withApproval(nativeTools, backendApprover(opts.Approver), auto)
 	logOfferedTools(opts.Logger, offeredTools)
 	// Last check before the connection: what was actually assembled, not what the
 	// settings asked for.
@@ -325,7 +329,8 @@ func NewRunnerFromSettings(
 		MCPServers:     MCPServersConfig(settings.MCP.Servers, settings.AppServer.ProxyMCPServers),
 		ThreadConfig:   delegationConfig(settings, opts.AgentTools),
 		Tools:          offeredTools,
-		Approver:       backendApprover(opts.Approver),
+		Approver:       auto.approver(backendApprover(opts.Approver)),
+		SandboxAccess:  auto.sandboxAccess(),
 		Logger:         backendLogger(opts.Logger),
 	})
 	if err != nil {

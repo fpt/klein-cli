@@ -588,6 +588,15 @@ prompt takes a `Lease`; reading `os.Stdin` anywhere else brings the bug back.
 Prompts that come up during a turn first `Discard` what was typed before they
 appeared, so typing ahead cannot answer a question nobody has read.
 
+**Auto-approve mode.** `permission.AutoApprove` is one switch per session, shared by
+the agent and its backend and read when a request arrives, so turning it never
+answers a question already on screen. The interactive approver stays installed
+behind it. Codex's own command requests are deliberately not answered: they do not
+say whether the command would run outside the sandbox, and mostly it would. The
+sandbox is widened instead, through `sandboxPolicy` on `turn/start`. That setting
+outlives its turn, so `Runner` keeps each thread's original and sends it back once
+the switch is off. See [Auto-approve](CONFIGS.md#auto-approve) for the policy.
+
 **Auto-approving trusted commands: `auto_approve_commands`.** A top-level list of
 command prefixes an app-server backend may run without asking. It is deliberately
 *not* under `codex` or `appserver`: whether the agent behind the protocol is codex
